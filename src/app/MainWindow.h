@@ -15,6 +15,7 @@ public:
 
     void openFiles (const juce::Array<juce::File>& files);
     void closeButtonPressed() override;
+    void requestQuit();
 
 private:
     PointWaveLookAndFeel lookAndFeel;

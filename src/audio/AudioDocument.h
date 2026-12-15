@@ -2,6 +2,7 @@
 
 #include "audio/AudioData.h"
 #include "analysis/Loudness.h"
+#include "edit/UndoHistory.h"
 #include <optional>
 
 namespace pointwave
@@ -24,6 +25,11 @@ struct AudioDocument
 
     std::optional<LoudnessStats> loudness; // whole-file loudness, once analysed
 
+    UndoHistory history;
+    bool processed = false;          // samples changed by processing (fades etc.): dither when saving to 16-bit
+    bool saving = false;
+    std::atomic<float> saveProgress { 0.0f };
+
     // View state, kept per file so switching files restores it.
     bool fitToWindow = true;
     double viewStart = 0.0;       // first visible sample
@@ -33,6 +39,7 @@ struct AudioDocument
     juce::int64 selStart = 0, selEnd = 0;
 
     bool isReady() const noexcept         { return data != nullptr; }
+    bool isModified() const noexcept      { return history.isModified(); }
     bool hasSelection() const noexcept    { return selEnd > selStart; }
     void clearSelection() noexcept        { selStart = selEnd = 0; }
     juce::int64 getNumSamples() const     { return data ? data->numSamples : 0; }

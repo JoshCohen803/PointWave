@@ -1,0 +1,95 @@
+#include "audio/AudioWriter.h"
+
+namespace pointwave
+{
+juce::String saveAudioFile (const AudioData& data, const juce::File& target, const SaveOptions& options,
+                            std::atomic<float>& progress, const std::function<bool()>& shouldCancel)
+{
+    std::unique_ptr<juce::AudioFormat> format;
+    if (target.hasFileExtension ("flac"))
+        format = std::make_unique<juce::FlacAudioFormat>();
+    else if (target.hasFileExtension ("wav"))
+        format = std::make_unique<juce::WavAudioFormat>();
+    else
+        return "PointWave can save WAV and FLAC files";
+
+    int bits = options.bitsPerSample;
+    if (target.hasFileExtension ("flac"))
+        bits = juce::jmin (bits, 24);
+
+    auto temp = target.getSiblingFile ("~" + target.getFileNameWithoutExtension() + ".pointwave-saving" + target.getFileExtension());
+    temp.deleteFile();
+
+    {
+        std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (temp);
+        if (! static_cast<juce::FileOutputStream*> (stream.get())->openedOk())
+            return "Couldn't write to " + target.getParentDirectory().getFullPathName();
+
+        auto writerOptions = juce::AudioFormatWriterOptions()
+                                 .withSampleRate (data.sampleRate)
+                                 .withNumChannels (data.numChannels)
+                                 .withBitsPerSample (bits)
+                                 .withSampleFormat (bits == 32 ? juce::AudioFormatWriterOptions::SampleFormat::floatingPoint
+                                                               : juce::AudioFormatWriterOptions::SampleFormat::integral);
+
+        auto writer = format->createWriterFor (stream, writerOptions);
+        if (writer == nullptr)
+        {
+            temp.deleteFile();
+            return "This format can't store " + juce::String (bits) + "-bit, "
+                   + juce::String (data.sampleRate, 0) + " Hz, " + juce::String (data.numChannels) + "-channel audio";
+        }
+
+        constexpr int chunk = 1 << 16;
+        juce::AudioBuffer<float> block (data.numChannels, chunk);
+        juce::Random random (0x5eed);
+        const bool dither = options.dither && bits == 16;
+        const float lsb = 1.0f / 32768.0f;
+
+        for (juce::int64 pos = 0; pos < data.numSamples; pos += chunk)
+        {
+            if (shouldCancel())
+            {
+                writer.reset();
+                temp.deleteFile();
+                return "Cancelled";
+            }
+
+            const auto n = (int) juce::jmin<juce::int64> (chunk, data.numSamples - pos);
+            for (int ch = 0; ch < data.numChannels; ++ch)
+            {
+                block.copyFrom (ch, 0, data.buffer, ch, (int) pos, n);
+                if (dither)
+                {
+                    // TPDF dither: two uniform randoms, +-1 LSB peak.
+                    auto* d = block.getWritePointer (ch);
+                    for (int i = 0; i < n; ++i)
+                        d[i] += (random.nextFloat() - random.nextFloat()) * lsb;
+                }
+            }
+
+            if (! writer->writeFromAudioSampleBuffer (block, 0, n))
+            {
+                writer.reset();
+                temp.deleteFile();
+                return "Writing failed (is the disk full?)";
+            }
+            progress.store ((float) (pos + n) / (float) juce::jmax<juce::int64> (1, data.numSamples));
+        }
+
+        if (! writer->flush())
+        {
+            writer.reset();
+            temp.deleteFile();
+            return "Writing failed (is the disk full?)";
+        }
+    } // writer closes the file here
+
+    if (! temp.replaceFileIn (target))
+    {
+        temp.deleteFile();
+        return "Couldn't replace " + target.getFileName() + " (is it open in another program?)";
+    }
+    return {};
+}
+} // namespace pointwave

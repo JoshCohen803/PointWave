@@ -36,9 +36,13 @@ public:
         mainWindow.reset();
     }
 
+    // Closing the window, Alt+F4 or File > Exit: ask about unsaved changes first.
     void systemRequestedQuit() override
     {
-        quit();
+        if (mainWindow != nullptr)
+            mainWindow->requestQuit();
+        else
+            quit();
     }
 
     // A second launch (e.g. double-clicking another file) opens its files here instead.

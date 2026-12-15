@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio/AudioDocument.h"
+#include "audio/AudioWriter.h"
 #include "audio/PlaybackEngine.h"
 #include "ui/FileList.h"
 #include "ui/LevelMeter.h"
@@ -27,6 +28,9 @@ public:
 
     void openFiles (const juce::Array<juce::File>& files);
     void saveSettings();
+
+    // Asks about unsaved changes, then quits (or doesn't, if the user cancels).
+    void requestQuit();
 
     void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;
@@ -81,6 +85,41 @@ private:
     void showSettings (int tab = 0);
     void applyThemeColours (bool dark);
     void setDarkTheme (bool dark);
+
+    // Editing and saving (MainComponentEditing.cpp)
+    std::shared_ptr<AudioDocument> activeDocPtr() const;
+    bool canEdit() const;
+    void setDocumentData (AudioDocument& doc, std::shared_ptr<const AudioData> newData);
+    void applyEdit (const juce::String& name, juce::int64 start, juce::int64 removeLength,
+                    const juce::AudioBuffer<float>& insert, juce::int64 cursorAfter,
+                    juce::int64 selStartAfter, juce::int64 selEndAfter, bool isProcessing);
+    void undo();
+    void redo();
+    void copySelection();
+    void cutSelection();
+    void paste();
+    void deleteSelection();
+    void trimToSelection();
+    void fadeSelection (bool fadeIn);
+    void showNormalizeDialog();
+    void normalize (float targetDb);
+    void showEditError (const juce::String& message);
+
+    void save (std::shared_ptr<AudioDocument> doc, std::function<void (bool)> onDone = {});
+    void saveAs (std::shared_ptr<AudioDocument> doc, std::function<void (bool)> onDone = {});
+    void startSave (std::shared_ptr<AudioDocument> doc, juce::File target, SaveOptions options,
+                    std::function<void (bool)> onDone);
+    void confirmClose (std::shared_ptr<AudioDocument> doc, std::function<void (bool)> proceed);
+    void closeDocument (const std::shared_ptr<AudioDocument>& doc);
+    bool anyUnsaved() const;
+
+    struct Clipboard
+    {
+        juce::AudioBuffer<float> audio;
+        double sampleRate = 44100.0;
+    };
+    std::optional<Clipboard> clipboard;
+    std::unique_ptr<juce::AlertWindow> dialog;
 
     juce::ApplicationCommandManager& commands;
     juce::ApplicationProperties appProperties;

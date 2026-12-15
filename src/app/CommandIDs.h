@@ -8,9 +8,18 @@ enum CommandIDs : int
 {
     fileOpen = 0x2000,
     fileClose,
+    fileSave,
+    fileSaveAs,
     fileNext,
     filePrevious,
 
+    editUndo,
+    editRedo,
+    editCut,
+    editCopy,
+    editPaste,
+    editDelete,
+    editTrim,
     editSelectAll,
     editSelectNone,
     editSettings,
@@ -34,6 +43,10 @@ enum CommandIDs : int
     transportGoToStart,
     transportGoToEnd,
     transportLoop,
+
+    effectFadeIn,
+    effectFadeOut,
+    effectNormalize,
 
     analyzeLoudness,
 

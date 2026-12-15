@@ -21,7 +21,7 @@ UpdateBar::UpdateBar (UpdateManager& manager) : updates (manager)
     };
 }
 
-bool UpdateBar::refresh (bool isPlaying)
+bool UpdateBar::refresh (bool isPlaying, bool hasUnsavedChanges)
 {
     const bool wasVisible = isVisible();
     const auto& rel = updates.getRelease();
@@ -55,8 +55,12 @@ bool UpdateBar::refresh (bool isPlaying)
 
         case UpdateManager::State::readyToInstall:
             show = installRequested;
-            message = isPlaying ? "PointWave " + rel.version + " is ready. It will install when playback stops."
-                                : "Installing PointWave " + rel.version + ". PointWave will restart...";
+            if (isPlaying)
+                message = "PointWave " + rel.version + " is ready. It will install when playback stops.";
+            else if (hasUnsavedChanges)
+                message = "PointWave " + rel.version + " is ready. It will install once your changes are saved (or the edited files are closed).";
+            else
+                message = "Installing PointWave " + rel.version + ". PointWave will restart...";
             showClose = false;
             break;
 

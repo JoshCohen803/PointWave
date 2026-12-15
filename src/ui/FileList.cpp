@@ -100,7 +100,7 @@ void FileList::paintListBoxItem (int row, juce::Graphics& g, int width, int heig
 
     g.setColour (theme::text);
     g.setFont (theme::uiFont (13.0f));
-    g.drawText (doc.file.getFileName(), r.removeFromTop (r.getHeight() / 2), juce::Justification::bottomLeft, true);
+    g.drawText (doc.file.getFileName() + (doc.isReady() && doc.isModified() ? " *" : ""), r.removeFromTop (r.getHeight() / 2), juce::Justification::bottomLeft, true);
 
     juce::String detail;
     auto colour = theme::textDim;
@@ -109,6 +109,10 @@ void FileList::paintListBoxItem (int row, juce::Graphics& g, int width, int heig
     {
         detail = doc.error;
         colour = theme::error;
+    }
+    else if (doc.saving)
+    {
+        detail = "Saving... " + juce::String (juce::roundToInt (doc.saveProgress.load() * 100.0f)) + "%";
     }
     else if (doc.loading)
     {

@@ -251,8 +251,10 @@ void MainComponent::startLoudnessAnalysis (const std::shared_ptr<AudioDocument>&
         if (cancelFlag->load())
             return;
 
-        juce::MessageManager::callAsync ([doc, safeThis, stats]
+        juce::MessageManager::callAsync ([doc, data, safeThis, stats]
         {
+            if (doc->data != data)
+                return; // the audio was edited meanwhile; a newer analysis is on its way
             doc->loudness = stats;
             if (auto* self = safeThis.getComponent())
                 self->updateStatus();
@@ -332,15 +334,22 @@ void MainComponent::setActive (int index)
 
 void MainComponent::closeActive()
 {
-    if (active < 0)
+    auto doc = activeDocPtr();
+    if (doc == nullptr)
         return;
 
-    stopPlayback();
-    docs.erase (docs.begin() + active);
-    const auto next = juce::jmin (active, (int) docs.size() - 1);
-    active = -1;
-    fileList.refresh();
-    setActive (next);
+    if (doc->saving)
+    {
+        showEditError ("Wait for " + doc->file.getFileName() + " to finish saving.");
+        return;
+    }
+
+    juce::Component::SafePointer<MainComponent> safeThis (this);
+    confirmClose (doc, [safeThis, doc] (bool ok)
+    {
+        if (auto* self = safeThis.getComponent(); self != nullptr && ok)
+            self->closeDocument (doc);
+    });
 }
 
 void MainComponent::showOpenDialog()
@@ -533,7 +542,7 @@ void MainComponent::timerCallback()
     engine.getAndResetLevels (peak, rms);
     meter.push (peak, rms, dt);
 
-    if (std::any_of (docs.begin(), docs.end(), [] (const auto& d) { return d->loading; }))
+    if (std::any_of (docs.begin(), docs.end(), [] (const auto& d) { return d->loading || d->saving; }))
     {
         fileList.refresh();
         if (auto* doc = activeDoc(); doc != nullptr && doc->loading)
@@ -587,6 +596,8 @@ void MainComponent::updateStatus()
         sections.add ("Ready");
     else if (doc->loading)
         sections.add ("Loading...");
+    else if (doc->saving)
+        sections.add ("Saving... " + juce::String (juce::roundToInt (doc->saveProgress.load() * 100.0f)) + "%");
     else if (engine.isPlaying())
         sections.add (loopOn ? "Playing (loop)" : "Playing");
     else
@@ -643,11 +654,13 @@ void MainComponent::changeListenerCallback (juce::ChangeBroadcaster* source)
 void MainComponent::refreshUpdateBar()
 {
     const bool playing = engine.isPlaying();
-    if (updateBar.refresh (playing))
+    const bool unsaved = anyUnsaved();
+    if (updateBar.refresh (playing, unsaved))
         resized();
 
-    // Never interrupt playback: the update installs only once playback has stopped.
-    if (updates.getState() == UpdateManager::State::readyToInstall && updateBar.isInstallRequested() && ! playing)
+    // Never interrupt playback or lose edits: the update installs only once playback has
+    // stopped and every change is saved.
+    if (updates.getState() == UpdateManager::State::readyToInstall && updateBar.isInstallRequested() && ! playing && ! unsaved)
     {
         saveSettings();
         updates.installAndRestart();
@@ -738,6 +751,9 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             menu.addCommandItem (&commands, CommandIDs::fileOpen);
             menu.addCommandItem (&commands, CommandIDs::fileClose);
             menu.addSeparator();
+            menu.addCommandItem (&commands, CommandIDs::fileSave);
+            menu.addCommandItem (&commands, CommandIDs::fileSaveAs);
+            menu.addSeparator();
             menu.addCommandItem (&commands, CommandIDs::filePrevious);
             menu.addCommandItem (&commands, CommandIDs::fileNext);
             menu.addSeparator();
@@ -745,13 +761,14 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             break;
 
         case 1: // Edit
-            addPlaceholder (menu, "Undo");
-            addPlaceholder (menu, "Redo");
+            menu.addCommandItem (&commands, CommandIDs::editUndo);
+            menu.addCommandItem (&commands, CommandIDs::editRedo);
             menu.addSeparator();
-            addPlaceholder (menu, "Cut", "Ctrl+X");
-            addPlaceholder (menu, "Copy", "Ctrl+C");
-            addPlaceholder (menu, "Paste", "Ctrl+V");
-            addPlaceholder (menu, "Delete", "Del");
+            menu.addCommandItem (&commands, CommandIDs::editCut);
+            menu.addCommandItem (&commands, CommandIDs::editCopy);
+            menu.addCommandItem (&commands, CommandIDs::editPaste);
+            menu.addCommandItem (&commands, CommandIDs::editDelete);
+            menu.addCommandItem (&commands, CommandIDs::editTrim);
             menu.addSeparator();
             menu.addCommandItem (&commands, CommandIDs::editSelectAll);
             menu.addCommandItem (&commands, CommandIDs::editSelectNone);
@@ -783,7 +800,12 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             menu.addCommandItem (&commands, CommandIDs::transportLoop);
             break;
 
-        case 4: addPlaceholder (menu, "(Effects arrive in v3)"); break;
+        case 4: // Effects
+            menu.addCommandItem (&commands, CommandIDs::effectFadeIn);
+            menu.addCommandItem (&commands, CommandIDs::effectFadeOut);
+            menu.addSeparator();
+            menu.addCommandItem (&commands, CommandIDs::effectNormalize);
+            break;
         case 5: addPlaceholder (menu, "(Generators arrive in a later version)"); break;
         case 6: // Analyze
             menu.addCommandItem (&commands, CommandIDs::analyzeLoudness);
@@ -810,7 +832,11 @@ juce::ApplicationCommandTarget* MainComponent::getNextCommandTarget()
 
 void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
 {
-    c.addArray ({ CommandIDs::fileOpen, CommandIDs::fileClose, CommandIDs::fileNext, CommandIDs::filePrevious,
+    c.addArray ({ CommandIDs::fileOpen, CommandIDs::fileClose, CommandIDs::fileSave, CommandIDs::fileSaveAs,
+                  CommandIDs::editUndo, CommandIDs::editRedo, CommandIDs::editCut, CommandIDs::editCopy, CommandIDs::editPaste,
+                  CommandIDs::editDelete, CommandIDs::editTrim,
+                  CommandIDs::effectFadeIn, CommandIDs::effectFadeOut, CommandIDs::effectNormalize,
+                  CommandIDs::fileNext, CommandIDs::filePrevious,
                   CommandIDs::viewZoomSelection, CommandIDs::viewPageBack, CommandIDs::viewPageForward, CommandIDs::viewWaveform,
                   CommandIDs::transportPause, CommandIDs::transportCursorToPlayhead,
                   CommandIDs::editSelectAll, CommandIDs::editSelectNone, CommandIDs::editSettings,
@@ -838,6 +864,83 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setInfo ("Close", "Close the current file", "File", 0);
             info.addDefaultKeypress ('w', ctrl);
             info.setActive (activeDoc() != nullptr);
+            break;
+
+        case CommandIDs::fileSave:
+            info.setInfo ("Save", "Save the current file", "File", 0);
+            info.addDefaultKeypress ('s', ctrl);
+            info.setActive (ready && ! activeDoc()->saving);
+            break;
+
+        case CommandIDs::fileSaveAs:
+            info.setInfo ("Save As...", "Save the current file under a new name or format", "File", 0);
+            info.addDefaultKeypress ('s', ctrl | juce::ModifierKeys::shiftModifier);
+            info.setActive (ready && ! activeDoc()->saving);
+            break;
+
+        case CommandIDs::editUndo:
+        {
+            const auto name = ready ? activeDoc()->history.undoName() : juce::String();
+            info.setInfo (name.isNotEmpty() ? "Undo " + name : juce::String ("Undo"), "Undo the last edit", "Edit", 0);
+            info.addDefaultKeypress ('z', ctrl);
+            info.setActive (ready && activeDoc()->history.canUndo());
+            break;
+        }
+
+        case CommandIDs::editRedo:
+        {
+            const auto name = ready ? activeDoc()->history.redoName() : juce::String();
+            info.setInfo (name.isNotEmpty() ? "Redo " + name : juce::String ("Redo"), "Redo the last undone edit", "Edit", 0);
+            info.addDefaultKeypress ('y', ctrl);
+            info.addDefaultKeypress ('z', ctrl | juce::ModifierKeys::shiftModifier);
+            info.setActive (ready && activeDoc()->history.canRedo());
+            break;
+        }
+
+        case CommandIDs::editCut:
+            info.setInfo ("Cut", "Cut the selection to the clipboard", "Edit", 0);
+            info.addDefaultKeypress ('x', ctrl);
+            info.setActive (ready && activeDoc()->hasSelection());
+            break;
+
+        case CommandIDs::editCopy:
+            info.setInfo ("Copy", "Copy the selection to the clipboard", "Edit", 0);
+            info.addDefaultKeypress ('c', ctrl);
+            info.setActive (ready && activeDoc()->hasSelection());
+            break;
+
+        case CommandIDs::editPaste:
+            info.setInfo ("Paste", "Insert the clipboard at the cursor, or replace the selection", "Edit", 0);
+            info.addDefaultKeypress ('v', ctrl);
+            info.setActive (ready && clipboard.has_value());
+            break;
+
+        case CommandIDs::editDelete:
+            info.setInfo ("Delete", "Delete the selection", "Edit", 0);
+            info.addDefaultKeypress (juce::KeyPress::deleteKey, 0);
+            info.addDefaultKeypress (juce::KeyPress::backspaceKey, 0);
+            info.setActive (ready && activeDoc()->hasSelection());
+            break;
+
+        case CommandIDs::editTrim:
+            info.setInfo ("Trim", "Keep only the selection", "Edit", 0);
+            info.addDefaultKeypress ('t', ctrl);
+            info.setActive (ready && activeDoc()->hasSelection());
+            break;
+
+        case CommandIDs::effectFadeIn:
+            info.setInfo ("Fade In", "Fade in the selection (or the whole file)", "Effects", 0);
+            info.setActive (ready);
+            break;
+
+        case CommandIDs::effectFadeOut:
+            info.setInfo ("Fade Out", "Fade out the selection (or the whole file)", "Effects", 0);
+            info.setActive (ready);
+            break;
+
+        case CommandIDs::effectNormalize:
+            info.setInfo ("Normalize...", "Set the peak level of the selection (or the whole file)", "Effects", 0);
+            info.setActive (ready);
             break;
 
         case CommandIDs::editSelectAll:
@@ -1001,6 +1104,18 @@ bool MainComponent::perform (const InvocationInfo& invocation)
     {
         case CommandIDs::fileOpen:              showOpenDialog(); return true;
         case CommandIDs::fileClose:             closeActive(); return true;
+        case CommandIDs::fileSave:              save (activeDocPtr()); return true;
+        case CommandIDs::fileSaveAs:            saveAs (activeDocPtr()); return true;
+        case CommandIDs::editUndo:              undo(); return true;
+        case CommandIDs::editRedo:              redo(); return true;
+        case CommandIDs::editCut:               cutSelection(); return true;
+        case CommandIDs::editCopy:              copySelection(); return true;
+        case CommandIDs::editPaste:             paste(); return true;
+        case CommandIDs::editDelete:            deleteSelection(); return true;
+        case CommandIDs::editTrim:              trimToSelection(); return true;
+        case CommandIDs::effectFadeIn:          fadeSelection (true); return true;
+        case CommandIDs::effectFadeOut:         fadeSelection (false); return true;
+        case CommandIDs::effectNormalize:       showNormalizeDialog(); return true;
         case CommandIDs::editSelectAll:         selectAll(); return true;
         case CommandIDs::editSelectNone:        selectNone(); return true;
         case CommandIDs::editSettings:          showSettings(); return true;

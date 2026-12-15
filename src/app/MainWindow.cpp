@@ -43,6 +43,11 @@ void MainWindow::openFiles (const juce::Array<juce::File>& files)
     toFront (true);
 }
 
+void MainWindow::requestQuit()
+{
+    mainComponent->requestQuit();
+}
+
 void MainWindow::closeButtonPressed()
 {
     juce::JUCEApplication::getInstance()->systemRequestedQuit();

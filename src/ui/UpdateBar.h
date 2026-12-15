@@ -15,7 +15,7 @@ public:
 
     // Called by the owner whenever the update state or playback state changes.
     // Returns true if the bar's visibility changed (so the owner can re-layout).
-    bool refresh (bool isPlaying);
+    bool refresh (bool isPlaying, bool hasUnsavedChanges);
 
     // True once the user has asked to update: install as soon as playback stops.
     bool isInstallRequested() const noexcept { return installRequested; }

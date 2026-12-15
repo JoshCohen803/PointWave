@@ -7,7 +7,7 @@ namespace pointwave
 enum class Icon
 {
     open, play, stop, rewind, fastForward, toStart, toEnd, loop,
-    zoomIn, zoomOut, zoomFit, settings, spectrogram
+    zoomIn, zoomOut, zoomFit, settings, spectrogram, close
 };
 
 // Draws a flat toolbar icon centred in 'area'.

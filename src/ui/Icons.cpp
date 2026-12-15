@@ -126,6 +126,14 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> area, juce::
             break;
         }
 
+        case Icon::close:
+        {
+            auto box = r.reduced (s * 0.15f);
+            g.drawLine (box.getX(), box.getY(), box.getRight(), box.getBottom(), stroke);
+            g.drawLine (box.getRight(), box.getY(), box.getX(), box.getBottom(), stroke);
+            break;
+        }
+
         case Icon::settings:
         {
             const auto c = r.getCentre();

@@ -2,15 +2,9 @@
 
 namespace pointwave
 {
-namespace
-{
-const juce::Colour barFill { 0xfffff4ce };
-const juce::Colour barEdge { 0xffe6d7a3 };
-} // namespace
-
 UpdateBar::UpdateBar (UpdateManager& manager) : updates (manager)
 {
-    for (auto* b : { &primary, &secondary, &close })
+    for (auto* b : std::initializer_list<juce::Button*> { &primary, &secondary, &close })
     {
         b->setWantsKeyboardFocus (false);
         b->setMouseClickGrabsKeyboardFocus (false);
@@ -92,17 +86,17 @@ bool UpdateBar::refresh (bool isPlaying)
 
 void UpdateBar::paint (juce::Graphics& g)
 {
-    g.fillAll (barFill);
-    g.setColour (barEdge);
+    g.fillAll (theme::infoBarFill);
+    g.setColour (theme::infoBarEdge);
     g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
 
     auto r = getLocalBounds().reduced (12, 0);
 
     // Info glyph
     auto glyph = r.removeFromLeft (16).withSizeKeepingCentre (16, 16).toFloat();
-    g.setColour (juce::Colour (0xff9d5d00));
+    g.setColour (theme::infoGlyph);
     g.fillEllipse (glyph);
-    g.setColour (juce::Colours::white);
+    g.setColour (theme::infoBarFill);
     g.setFont (theme::uiFont (11.0f, true));
     g.drawText ("i", glyph, juce::Justification::centred);
 

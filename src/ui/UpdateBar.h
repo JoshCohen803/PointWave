@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ui/IconButton.h"
 #include "ui/Theme.h"
 #include "update/UpdateManager.h"
 
@@ -28,7 +29,7 @@ private:
     UpdateManager& updates;
     juce::String message;
     juce::TextButton primary, secondary;
-    juce::TextButton close { juce::String::fromUTF8 ("\xc3\x97") }; // multiplication sign
+    IconButton close { "Hide", Icon::close };
     juce::String dismissedVersion;
     bool installRequested = false;
     bool showErrors = false;

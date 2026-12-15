@@ -77,6 +77,8 @@ private:
     void updateStatus();
     void refreshUpdateBar();
     void showSettings (int tab = 0);
+    void applyThemeColours (bool dark);
+    void setDarkTheme (bool dark);
 
     juce::ApplicationCommandManager& commands;
     juce::ApplicationProperties appProperties;

@@ -1,5 +1,6 @@
 #include "app/MainWindow.h"
 #include "app/MainComponent.h"
+#include "platform/NativeWindow.h"
 
 namespace pointwave
 {
@@ -20,7 +21,11 @@ MainWindow::MainWindow (const juce::String& name)
     setResizable (true, false);
     setResizeLimits (900, 520, 10000, 10000);
     centreWithSize (1360, 820);
+    setBackgroundColour (theme::windowBg);
     setVisible (true);
+
+    if (auto* peer = getPeer())
+        platform::setDarkTitleBar (peer->getNativeHandle(), theme::isDark());
 }
 
 MainWindow::~MainWindow()

@@ -29,7 +29,6 @@ FileList::FileList (const std::vector<std::shared_ptr<AudioDocument>>& documents
 {
     list.setModel (this);
     list.setRowHeight (40);
-    list.setColour (juce::ListBox::backgroundColourId, theme::panelBg);
     list.setOutlineThickness (0);
     list.setWantsKeyboardFocus (false);
     list.setMouseClickGrabsKeyboardFocus (false);

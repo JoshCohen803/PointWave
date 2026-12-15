@@ -2,6 +2,7 @@
 
 #include "ui/Theme.h"
 #include "update/UpdateManager.h"
+#include "platform/NativeWindow.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 
 namespace pointwave
@@ -138,26 +139,76 @@ private:
     juce::HyperlinkButton notesLink;
 };
 
+// Settings > Appearance: light or dark theme.
+class AppearanceSettingsPage final : public juce::Component
+{
+public:
+    explicit AppearanceSettingsPage (std::function<void (bool)> setDarkTheme)
+        : setDark (std::move (setDarkTheme))
+    {
+        light.setButtonText ("Light");
+        dark.setButtonText ("Dark");
+        for (auto* b : { &light, &dark })
+        {
+            b->setRadioGroupId (1);
+            addAndMakeVisible (b);
+        }
+        (theme::isDark() ? dark : light).setToggleState (true, juce::dontSendNotification);
+
+        light.onClick = [this] { if (light.getToggleState() && theme::isDark()) setDark (false); };
+        dark.onClick  = [this] { if (dark.getToggleState() && ! theme::isDark()) setDark (true); };
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (theme::windowBg);
+        g.setColour (theme::text);
+        g.setFont (theme::uiFont (14.0f, true));
+        g.drawText ("Theme", getLocalBounds().reduced (16, 12).removeFromTop (20), juce::Justification::centredLeft);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (16, 12).withTrimmedTop (30);
+        light.setBounds (r.removeFromTop (24).removeFromLeft (200));
+        r.removeFromTop (4);
+        dark.setBounds (r.removeFromTop (24).removeFromLeft (200));
+    }
+
+private:
+    std::function<void (bool)> setDark;
+    juce::ToggleButton light, dark;
+};
+
 // The Settings window: one tab per area.
 class SettingsComponent final : public juce::Component
 {
 public:
-    SettingsComponent (juce::AudioDeviceManager& deviceManager, UpdateManager& updates, juce::PropertiesFile& props)
+    SettingsComponent (juce::AudioDeviceManager& deviceManager, UpdateManager& updates, juce::PropertiesFile& props,
+                       std::function<void (bool)> setDarkTheme)
     {
         tabs.setTabBarDepth (28);
         tabs.setOutline (0);
         tabs.addTab ("Audio", theme::windowBg, new AudioSettingsPage (deviceManager), true);
         tabs.addTab ("Updates", theme::windowBg, new UpdateSettingsPage (updates, props), true);
+        tabs.addTab ("Appearance", theme::windowBg, new AppearanceSettingsPage (std::move (setDarkTheme)), true);
         addAndMakeVisible (tabs);
         setSize (560, 400);
     }
 
     void resized() override { tabs.setBounds (getLocalBounds()); }
 
-    static void show (juce::AudioDeviceManager& deviceManager, UpdateManager& updates,
-                      juce::PropertiesFile& props, juce::Component* parent, int initialTab = 0)
+    void lookAndFeelChanged() override
     {
-        auto* content = new SettingsComponent (deviceManager, updates, props);
+        for (int i = 0; i < tabs.getNumTabs(); ++i)
+            tabs.setTabBackgroundColour (i, theme::windowBg);
+    }
+
+    static void show (juce::AudioDeviceManager& deviceManager, UpdateManager& updates,
+                      juce::PropertiesFile& props, juce::Component* parent, int initialTab,
+                      std::function<void (bool)> setDarkTheme)
+    {
+        auto* content = new SettingsComponent (deviceManager, updates, props, std::move (setDarkTheme));
         content->tabs.setCurrentTabIndex (initialTab);
 
         juce::DialogWindow::LaunchOptions options;
@@ -168,7 +219,9 @@ public:
         options.useNativeTitleBar = true;
         options.resizable = false;
         options.escapeKeyTriggersCloseButton = true;
-        options.launchAsync();
+        if (auto* window = options.launchAsync())
+            if (auto* peer = window->getPeer())
+                platform::setDarkTitleBar (peer->getNativeHandle(), theme::isDark());
     }
 
 private:

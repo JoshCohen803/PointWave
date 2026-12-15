@@ -2,6 +2,8 @@
 #include "app/CommandIDs.h"
 #include "app/SettingsComponent.h"
 #include "util/TimeFormat.h"
+#include "platform/NativeWindow.h"
+#include "ui/PointWaveLookAndFeel.h"
 
 namespace pointwave
 {
@@ -83,6 +85,7 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
     waveform.onSelectionChanged = [this] { updateLoopRegion(); updateLcd(); updateStatus(); };
 
     waveform.setSpectrogram (appProperties.getUserSettings()->getBoolValue ("spectrogram", false));
+    applyThemeColours (appProperties.getUserSettings()->getBoolValue ("darkTheme", false));
 
     addChildComponent (updateBar);
     updateBar.onDismiss = [this]
@@ -129,7 +132,7 @@ void MainComponent::paintOverChildren (juce::Graphics& g)
 {
     if (dragOver)
     {
-        g.setColour (juce::Colour (0xff0078d4));
+        g.setColour (theme::accent);
         g.drawRect (getLocalBounds(), 3);
     }
 }
@@ -626,7 +629,36 @@ void MainComponent::refreshUpdateBar()
 
 void MainComponent::showSettings (int tab)
 {
-    SettingsComponent::show (engine.getDeviceManager(), updates, *appProperties.getUserSettings(), this, tab);
+    SettingsComponent::show (engine.getDeviceManager(), updates, *appProperties.getUserSettings(), this, tab,
+                             [this] (bool dark) { setDarkTheme (dark); });
+}
+
+// --- Theme ---------------------------------------------------------------------------
+
+void MainComponent::applyThemeColours (bool dark)
+{
+    theme::setDark (dark);
+    if (auto* lf = dynamic_cast<PointWaveLookAndFeel*> (&juce::LookAndFeel::getDefaultLookAndFeel()))
+        lf->refreshColours();
+}
+
+void MainComponent::setDarkTheme (bool dark)
+{
+    applyThemeColours (dark);
+    appProperties.getUserSettings()->setValue ("darkTheme", dark);
+
+    for (int i = 0; i < juce::TopLevelWindow::getNumTopLevelWindows(); ++i)
+    {
+        auto* window = juce::TopLevelWindow::getTopLevelWindow (i);
+        if (auto* resizable = dynamic_cast<juce::ResizableWindow*> (window))
+            resizable->setBackgroundColour (theme::windowBg);
+        if (auto* peer = window->getPeer())
+            platform::setDarkTitleBar (peer->getNativeHandle(), dark);
+        window->sendLookAndFeelChange();
+        window->repaint();
+    }
+
+    commands.commandStatusChanged();
 }
 
 // --- Drag and drop -------------------------------------------------------------------
@@ -703,7 +735,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             menu.addCommandItem (&commands, CommandIDs::viewZoomFit);
             menu.addSeparator();
             menu.addCommandItem (&commands, CommandIDs::viewSpectrogram);
-            addPlaceholder (menu, "Dark Theme");
+            menu.addCommandItem (&commands, CommandIDs::viewDarkTheme);
             break;
 
         case 3: // Controls
@@ -748,6 +780,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
     c.addArray ({ CommandIDs::fileOpen, CommandIDs::fileClose,
                   CommandIDs::editSelectAll, CommandIDs::editSelectNone, CommandIDs::editSettings,
                   CommandIDs::viewZoomIn, CommandIDs::viewZoomOut, CommandIDs::viewZoomFit, CommandIDs::viewSpectrogram,
+                  CommandIDs::viewDarkTheme,
                   CommandIDs::transportPlayStop, CommandIDs::transportStop,
                   CommandIDs::transportRewind, CommandIDs::transportFastForward,
                   CommandIDs::transportGoToStart, CommandIDs::transportGoToEnd, CommandIDs::transportLoop,
@@ -813,6 +846,11 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setInfo ("Spectrogram", "Show the spectrogram instead of the waveform", "View", 0);
             info.addDefaultKeypress ('p', ctrl | juce::ModifierKeys::shiftModifier);
             info.setTicked (waveform.isSpectrogram());
+            break;
+
+        case CommandIDs::viewDarkTheme:
+            info.setInfo ("Dark Theme", "Switch between the light and dark theme", "View", 0);
+            info.setTicked (theme::isDark());
             break;
 
         case CommandIDs::transportPlayStop:
@@ -892,6 +930,8 @@ bool MainComponent::perform (const InvocationInfo& invocation)
             appProperties.getUserSettings()->setValue ("spectrogram", waveform.isSpectrogram());
             commands.commandStatusChanged();
             return true;
+
+        case CommandIDs::viewDarkTheme:         setDarkTheme (! theme::isDark()); return true;
 
         case CommandIDs::transportPlayStop:     togglePlay(); return true;
         case CommandIDs::transportStop:         stopPlayback(); return true;

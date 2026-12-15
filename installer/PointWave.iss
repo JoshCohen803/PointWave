@@ -55,6 +55,14 @@ Filename: "{app}\PointWave.exe"; Description: "{cm:LaunchProgram,PointWave}"; Fl
 Filename: "{app}\PointWave.exe"; Flags: nowait; Check: ShouldRelaunch
 
 [Code]
+// When the in-app updater runs us, give PointWave a moment to finish quitting first.
+function InitializeSetup: Boolean;
+begin
+  if WizardSilent then
+    Sleep(1500);
+  Result := True;
+end;
+
 function ShouldRelaunch: Boolean;
 var
   I: Integer;

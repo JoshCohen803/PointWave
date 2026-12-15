@@ -81,6 +81,15 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
     };
     waveform.onSelectionChanged = [this] { updateLoopRegion(); updateLcd(); updateStatus(); };
 
+    addChildComponent (updateBar);
+    updateBar.onDismiss = [this]
+    {
+        updateBar.setVisible (false);
+        resized();
+    };
+    updates.addChangeListener (this);
+    updates.setAutoCheck (appProperties.getUserSettings()->getBoolValue ("autoCheckUpdates", true));
+
     setApplicationCommandManagerToWatch (&commands);
     setSize (1280, 800);
 
@@ -94,6 +103,7 @@ MainComponent::~MainComponent()
     shuttingDown = true;
     loader.removeAllJobs (true, 10000);
     stopTimer();
+    updates.removeChangeListener (this);
     engine.getDeviceManager().removeChangeListener (this);
     setApplicationCommandManagerToWatch (nullptr);
 }
@@ -125,6 +135,8 @@ void MainComponent::resized()
 {
     auto r = getLocalBounds();
     toolbar.setBounds (r.removeFromTop (46));
+    if (updateBar.isVisible())
+        updateBar.setBounds (r.removeFromTop (36));
     statusBar.setBounds (r.removeFromBottom (24));
     fileList.setBounds (r.removeFromLeft (240));
     meter.setBounds (r.removeFromRight (66));
@@ -424,6 +436,11 @@ void MainComponent::timerCallback()
     toolbar.play.setToggleState (playing, juce::dontSendNotification);
     toolbar.loop.setToggleState (loopOn, juce::dontSendNotification);
 
+    // Download progress, and installing once playback stops.
+    const auto updateState = updates.getState();
+    if (updateState == UpdateManager::State::downloading || updateState == UpdateManager::State::readyToInstall)
+        refreshUpdateBar();
+
     updateLcd();
     updateStatus();
 }
@@ -488,11 +505,36 @@ void MainComponent::updateStatus()
     statusBar.setSections (sections);
 }
 
-void MainComponent::changeListenerCallback (juce::ChangeBroadcaster*)
+void MainComponent::changeListenerCallback (juce::ChangeBroadcaster* source)
 {
+    if (source == &updates)
+    {
+        refreshUpdateBar();
+        return;
+    }
+
     // Output device changed in Settings.
     saveSettings();
     updateStatus();
+}
+
+void MainComponent::refreshUpdateBar()
+{
+    const bool playing = engine.isPlaying();
+    if (updateBar.refresh (playing))
+        resized();
+
+    // Never interrupt playback: the update installs only once playback has stopped.
+    if (updates.getState() == UpdateManager::State::readyToInstall && updateBar.isInstallRequested() && ! playing)
+    {
+        saveSettings();
+        updates.installAndRestart();
+    }
+}
+
+void MainComponent::showSettings (int tab)
+{
+    SettingsComponent::show (engine.getDeviceManager(), updates, *appProperties.getUserSettings(), this, tab);
 }
 
 // --- Drag and drop -------------------------------------------------------------------
@@ -589,6 +631,8 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
         case 6: addPlaceholder (menu, "(Analysis tools arrive in a later version)"); break;
 
         case 7: // Help
+            menu.addCommandItem (&commands, CommandIDs::helpCheckForUpdates);
+            menu.addSeparator();
             menu.addCommandItem (&commands, CommandIDs::helpAbout);
             break;
 
@@ -613,7 +657,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                   CommandIDs::transportPlayStop, CommandIDs::transportStop,
                   CommandIDs::transportRewind, CommandIDs::transportFastForward,
                   CommandIDs::transportGoToStart, CommandIDs::transportGoToEnd, CommandIDs::transportLoop,
-                  CommandIDs::helpAbout });
+                  CommandIDs::helpCheckForUpdates, CommandIDs::helpAbout });
 }
 
 void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -712,6 +756,10 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setTicked (loopOn);
             break;
 
+        case CommandIDs::helpCheckForUpdates:
+            info.setInfo ("Check for Updates...", "Check GitHub for a newer version", "Help", 0);
+            break;
+
         case CommandIDs::helpAbout:
             info.setInfo ("About PointWave", "Show version information", "Help", 0);
             break;
@@ -728,7 +776,7 @@ bool MainComponent::perform (const InvocationInfo& invocation)
         case CommandIDs::fileClose:             closeActive(); return true;
         case CommandIDs::editSelectAll:         selectAll(); return true;
         case CommandIDs::editSelectNone:        selectNone(); return true;
-        case CommandIDs::editSettings:          SettingsComponent::show (engine.getDeviceManager(), this); return true;
+        case CommandIDs::editSettings:          showSettings(); return true;
         case CommandIDs::viewZoomIn:            waveform.zoomIn(); return true;
         case CommandIDs::viewZoomOut:           waveform.zoomOut(); return true;
         case CommandIDs::viewZoomFit:           waveform.zoomToFit(); return true;
@@ -750,6 +798,7 @@ bool MainComponent::perform (const InvocationInfo& invocation)
             updateStatus();
             return true;
 
+        case CommandIDs::helpCheckForUpdates:   updates.checkNow(); showSettings (1); return true;
         case CommandIDs::helpAbout:             showAbout(); return true;
         default:                                return false;
     }

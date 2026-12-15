@@ -25,6 +25,7 @@ enum CommandIDs : int
     transportGoToEnd,
     transportLoop,
 
+    helpCheckForUpdates,
     helpAbout,
 };
 } // namespace pointwave

@@ -6,6 +6,8 @@
 #include "ui/LevelMeter.h"
 #include "ui/StatusBar.h"
 #include "ui/Toolbar.h"
+#include "ui/UpdateBar.h"
+#include "update/UpdateManager.h"
 #include "ui/WaveformView.h"
 
 namespace pointwave
@@ -71,16 +73,20 @@ private:
 
     void updateLcd();
     void updateStatus();
+    void refreshUpdateBar();
+    void showSettings (int tab = 0);
 
     juce::ApplicationCommandManager& commands;
     juce::ApplicationProperties appProperties;
     juce::AudioFormatManager formatManager;
     PlaybackEngine engine;
+    UpdateManager updates { POINTWAVE_VERSION, POINTWAVE_GITHUB_REPO };
 
     std::vector<std::shared_ptr<AudioDocument>> docs;
     int active = -1;
 
     Toolbar toolbar;
+    UpdateBar updateBar { updates };
     FileList fileList { docs };
     WaveformView waveform;
     LevelMeter meter;

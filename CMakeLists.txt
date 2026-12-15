@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.24)
 # The ONE version number for PointWave. The app, the installer and the git
 # tag (vX.Y.Z) all come from this. See RELEASING.md.
 # ---------------------------------------------------------------------------
-project(PointWave VERSION 0.2.0 LANGUAGES C CXX)
+project(PointWave VERSION 0.3.0 LANGUAGES C CXX)
 
 # GitHub "owner/repo" the in-app updater checks for new releases.
 set(POINTWAVE_GITHUB_REPO "JoshCohen803/PointWave")
@@ -42,7 +42,9 @@ target_sources(PointWave PRIVATE
     src/ui/FileList.cpp
     src/ui/Icons.cpp
     src/ui/LevelMeter.cpp
-    src/ui/WaveformView.cpp)
+    src/ui/UpdateBar.cpp
+    src/ui/WaveformView.cpp
+    src/update/UpdateManager.cpp)
 
 target_include_directories(PointWave PRIVATE src)
 
@@ -59,6 +61,7 @@ target_link_libraries(PointWave
     PRIVATE
         juce::juce_gui_extra
         juce::juce_audio_utils
+        juce::juce_cryptography
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags

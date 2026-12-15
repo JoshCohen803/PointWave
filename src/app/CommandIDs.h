@@ -8,6 +8,8 @@ enum CommandIDs : int
 {
     fileOpen = 0x2000,
     fileClose,
+    fileNext,
+    filePrevious,
 
     editSelectAll,
     editSelectNone,
@@ -16,11 +18,17 @@ enum CommandIDs : int
     viewZoomIn,
     viewZoomOut,
     viewZoomFit,
+    viewZoomSelection,
+    viewPageBack,
+    viewPageForward,
+    viewWaveform,
     viewSpectrogram,
     viewDarkTheme,
 
     transportPlayStop,
     transportStop,
+    transportPause,
+    transportCursorToPlayhead,
     transportRewind,
     transportFastForward,
     transportGoToStart,

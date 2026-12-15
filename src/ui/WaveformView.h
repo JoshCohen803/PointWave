@@ -24,6 +24,8 @@ public:
     void zoomIn();
     void zoomOut();
     void zoomToFit();
+    void zoomToSelection();
+    void scrollByPages (double pages);
     void ensureVisible (juce::int64 sample);
 
     void setSpectrogram (bool shouldShow);

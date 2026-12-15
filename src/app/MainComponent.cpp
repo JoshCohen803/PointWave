@@ -400,6 +400,33 @@ void MainComponent::stopPlayback()
     updateLcd();
 }
 
+void MainComponent::pausePlayback()
+{
+    auto* doc = activeDoc();
+    if (doc == nullptr || ! engine.isPlaying())
+        return;
+
+    const auto pos = engine.getPosition();
+    stopPlayback();
+    doc->clearSelection();
+    doc->cursor = juce::jlimit<juce::int64> (0, doc->getNumSamples(), pos);
+    updateLoopRegion();
+    waveform.ensureVisible (doc->cursor);
+    updateLcd();
+    updateStatus();
+}
+
+void MainComponent::cursorToPlayhead()
+{
+    if (engine.isPlaying())
+        if (auto* doc = activeDoc())
+        {
+            doc->cursor = juce::jlimit<juce::int64> (0, doc->getNumSamples(), engine.getPosition());
+            waveform.repaint();
+            updateLcd();
+        }
+}
+
 void MainComponent::jumpBy (double seconds)
 {
     auto* doc = activeDoc();
@@ -711,6 +738,9 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             menu.addCommandItem (&commands, CommandIDs::fileOpen);
             menu.addCommandItem (&commands, CommandIDs::fileClose);
             menu.addSeparator();
+            menu.addCommandItem (&commands, CommandIDs::filePrevious);
+            menu.addCommandItem (&commands, CommandIDs::fileNext);
+            menu.addSeparator();
             menu.addCommandItem (&commands, juce::StandardApplicationCommandIDs::quit);
             break;
 
@@ -733,7 +763,9 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             menu.addCommandItem (&commands, CommandIDs::viewZoomIn);
             menu.addCommandItem (&commands, CommandIDs::viewZoomOut);
             menu.addCommandItem (&commands, CommandIDs::viewZoomFit);
+            menu.addCommandItem (&commands, CommandIDs::viewZoomSelection);
             menu.addSeparator();
+            menu.addCommandItem (&commands, CommandIDs::viewWaveform);
             menu.addCommandItem (&commands, CommandIDs::viewSpectrogram);
             menu.addCommandItem (&commands, CommandIDs::viewDarkTheme);
             break;
@@ -741,6 +773,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
         case 3: // Controls
             menu.addCommandItem (&commands, CommandIDs::transportPlayStop);
             menu.addCommandItem (&commands, CommandIDs::transportStop);
+            menu.addCommandItem (&commands, CommandIDs::transportPause);
             menu.addSeparator();
             menu.addCommandItem (&commands, CommandIDs::transportRewind);
             menu.addCommandItem (&commands, CommandIDs::transportFastForward);
@@ -777,7 +810,9 @@ juce::ApplicationCommandTarget* MainComponent::getNextCommandTarget()
 
 void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
 {
-    c.addArray ({ CommandIDs::fileOpen, CommandIDs::fileClose,
+    c.addArray ({ CommandIDs::fileOpen, CommandIDs::fileClose, CommandIDs::fileNext, CommandIDs::filePrevious,
+                  CommandIDs::viewZoomSelection, CommandIDs::viewPageBack, CommandIDs::viewPageForward, CommandIDs::viewWaveform,
+                  CommandIDs::transportPause, CommandIDs::transportCursorToPlayhead,
                   CommandIDs::editSelectAll, CommandIDs::editSelectNone, CommandIDs::editSettings,
                   CommandIDs::viewZoomIn, CommandIDs::viewZoomOut, CommandIDs::viewZoomFit, CommandIDs::viewSpectrogram,
                   CommandIDs::viewDarkTheme,
@@ -842,9 +877,57 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setActive (ready);
             break;
 
+        case CommandIDs::viewWaveform:
+            info.setInfo ("Waveform", "Show the waveform", "View", 0);
+            info.addDefaultKeypress ('1', ctrl);
+            info.setTicked (! waveform.isSpectrogram());
+            break;
+
+        case CommandIDs::viewZoomSelection:
+            info.setInfo ("Zoom to Selection", "Fit the selection to the window", "View", 0);
+            info.addDefaultKeypress ('/', ctrl);
+            info.setActive (ready && activeDoc()->hasSelection());
+            break;
+
+        case CommandIDs::viewPageBack:
+            info.setInfo ("Scroll Back", "Scroll back one screen", "View", 0);
+            info.addDefaultKeypress (juce::KeyPress::pageUpKey, 0);
+            info.setActive (ready);
+            break;
+
+        case CommandIDs::viewPageForward:
+            info.setInfo ("Scroll Forward", "Scroll forward one screen", "View", 0);
+            info.addDefaultKeypress (juce::KeyPress::pageDownKey, 0);
+            info.setActive (ready);
+            break;
+
+        case CommandIDs::fileNext:
+            info.setInfo ("Next File", "Switch to the next open file", "File", 0);
+            info.addDefaultKeypress (']', ctrl | juce::ModifierKeys::shiftModifier);
+            info.setActive (docs.size() > 1);
+            break;
+
+        case CommandIDs::filePrevious:
+            info.setInfo ("Previous File", "Switch to the previous open file", "File", 0);
+            info.addDefaultKeypress ('[', ctrl | juce::ModifierKeys::shiftModifier);
+            info.setActive (docs.size() > 1);
+            break;
+
+        case CommandIDs::transportPause:
+            info.setInfo ("Pause", "Stop playback and leave the cursor where it stopped", "Controls", 0);
+            info.addDefaultKeypress ('p', 0);
+            info.setActive (ready);
+            break;
+
+        case CommandIDs::transportCursorToPlayhead:
+            info.setInfo ("Cursor to Playhead", "Move the cursor to the playhead", "Controls", 0);
+            info.addDefaultKeypress ('/', 0);
+            info.setActive (ready);
+            break;
+
         case CommandIDs::viewSpectrogram:
             info.setInfo ("Spectrogram", "Show the spectrogram instead of the waveform", "View", 0);
-            info.addDefaultKeypress ('p', ctrl | juce::ModifierKeys::shiftModifier);
+            info.addDefaultKeypress ('2', ctrl);
             info.setTicked (waveform.isSpectrogram());
             break;
 
@@ -924,6 +1007,19 @@ bool MainComponent::perform (const InvocationInfo& invocation)
         case CommandIDs::viewZoomIn:            waveform.zoomIn(); return true;
         case CommandIDs::viewZoomOut:           waveform.zoomOut(); return true;
         case CommandIDs::viewZoomFit:           waveform.zoomToFit(); return true;
+
+        case CommandIDs::viewWaveform:
+            if (waveform.isSpectrogram())
+                commands.invokeDirectly (CommandIDs::viewSpectrogram, false);
+            return true;
+
+        case CommandIDs::viewZoomSelection:     waveform.zoomToSelection(); return true;
+        case CommandIDs::viewPageBack:          waveform.scrollByPages (-1.0); return true;
+        case CommandIDs::viewPageForward:       waveform.scrollByPages (1.0); return true;
+        case CommandIDs::fileNext:              if (docs.size() > 1) setActive ((active + 1) % (int) docs.size()); return true;
+        case CommandIDs::filePrevious:          if (docs.size() > 1) setActive ((active + (int) docs.size() - 1) % (int) docs.size()); return true;
+        case CommandIDs::transportPause:        pausePlayback(); return true;
+        case CommandIDs::transportCursorToPlayhead: cursorToPlayhead(); return true;
 
         case CommandIDs::viewSpectrogram:
             waveform.setSpectrogram (! waveform.isSpectrogram());

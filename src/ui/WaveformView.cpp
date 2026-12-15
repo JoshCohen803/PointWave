@@ -182,6 +182,26 @@ void WaveformView::zoomToFit()
     documentChanged();
 }
 
+void WaveformView::zoomToSelection()
+{
+    if (doc == nullptr || ! doc->isReady() || ! doc->hasSelection() || wavesArea.getWidth() <= 0)
+        return;
+
+    const auto length = (double) (doc->selEnd - doc->selStart);
+    setZoom (length / (double) wavesArea.getWidth(), (double) doc->selStart, (float) wavesArea.getX());
+}
+
+void WaveformView::scrollByPages (double pages)
+{
+    if (doc == nullptr || ! doc->isReady())
+        return;
+
+    doc->viewStart += pages * visibleSamples();
+    clampView();
+    updateScrollBar();
+    repaint();
+}
+
 void WaveformView::ensureVisible (juce::int64 sample)
 {
     if (doc == nullptr || ! doc->isReady())

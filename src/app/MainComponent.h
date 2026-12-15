@@ -67,6 +67,8 @@ private:
     void togglePlay();
     void startPlayback();
     void stopPlayback();
+    void pausePlayback();
+    void cursorToPlayhead();
     void jumpBy (double seconds);
     void goTo (juce::int64 sample);
     void selectAll();

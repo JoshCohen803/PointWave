@@ -1,0 +1,66 @@
+; PointWave installer (Inno Setup 6).
+; Don't run this script directly: build the CMake "installer" target, which passes
+; the version from CMakeLists.txt and the path to the built exe:
+;   cmake --build build --config Release --target installer
+
+#ifndef AppVersion
+  #error AppVersion is not defined. Build the "installer" CMake target instead.
+#endif
+#ifndef AppExe
+  #error AppExe is not defined. Build the "installer" CMake target instead.
+#endif
+#ifndef OutputDir
+  #define OutputDir "Output"
+#endif
+
+[Setup]
+; Never change AppId: Windows uses it to recognise upgrades of the same app.
+AppId={{0FB98854-2ADA-4D1C-8FDC-B3BF4B089BFF}
+AppName=PointWave
+AppVersion={#AppVersion}
+AppVerName=PointWave {#AppVersion}
+AppPublisher=PointWave
+VersionInfoVersion={#AppVersion}
+; Per-user install by default (no admin prompt), so the in-app updater can
+; install silently. "Install for all users" is still offered in the wizard.
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+DefaultDirName={autopf}\PointWave
+DisableProgramGroupPage=yes
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+OutputDir={#OutputDir}
+OutputBaseFilename=PointWave-{#AppVersion}-Setup
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+UninstallDisplayIcon={app}\PointWave.exe
+CloseApplications=yes
+RestartApplications=no
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+
+[Files]
+Source: "{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{autoprograms}\PointWave"; Filename: "{app}\PointWave.exe"
+Name: "{autodesktop}\PointWave"; Filename: "{app}\PointWave.exe"; Tasks: desktopicon
+
+[Run]
+; Normal interactive install: offer to launch at the end.
+Filename: "{app}\PointWave.exe"; Description: "{cm:LaunchProgram,PointWave}"; Flags: nowait postinstall skipifsilent
+; In-app updater: "PointWave-x.y.z-Setup.exe /VERYSILENT /RELAUNCH" restarts PointWave when done.
+Filename: "{app}\PointWave.exe"; Flags: nowait; Check: ShouldRelaunch
+
+[Code]
+function ShouldRelaunch: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/RELAUNCH') = 0 then
+      Result := True;
+end;

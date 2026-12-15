@@ -1,0 +1,61 @@
+name: Release
+
+# Pushing a tag like v1.2.3 builds PointWave + the installer and publishes a
+# GitHub Release. The tag must match the version in CMakeLists.txt.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --no-progress -y
+          }
+
+      - name: Configure
+        run: cmake -B build -A x64
+
+      - name: Check tag matches CMakeLists.txt version
+        id: version
+        shell: pwsh
+        run: |
+          $version = (Get-Content build/version.txt -Raw).Trim()
+          if ("v$version" -ne "${{ github.ref_name }}") {
+            throw "Tag ${{ github.ref_name }} does not match CMakeLists.txt version $version"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Build installer
+        run: cmake --build build --config Release --target installer
+
+      - name: Checksum
+        shell: pwsh
+        working-directory: build/installer
+        run: |
+          $file = "PointWave-${{ steps.version.outputs.version }}-Setup.exe"
+          $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+          "$hash  $file" | Out-File -Encoding ascii -NoNewline "$file.sha256"
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "${{ steps.version.outputs.version }}"
+          gh release create "${{ github.ref_name }}" `
+            "build/installer/PointWave-$v-Setup.exe" `
+            "build/installer/PointWave-$v-Setup.exe.sha256" `
+            --title "PointWave $v" --generate-notes

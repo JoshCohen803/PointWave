@@ -1,0 +1,84 @@
+cmake_minimum_required(VERSION 3.24)
+
+# ---------------------------------------------------------------------------
+# The ONE version number for PointWave. The app, the installer and the git
+# tag (vX.Y.Z) all come from this. See RELEASING.md.
+# ---------------------------------------------------------------------------
+project(PointWave VERSION 0.1.0 LANGUAGES C CXX)
+
+# GitHub "owner/repo" the in-app updater checks for new releases.
+set(POINTWAVE_GITHUB_REPO "JoshCohen803/PointWave")
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# Static MSVC runtime: the installer doesn't need to ship the VC++ redistributable.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+# Written for CI, which checks that the pushed tag matches this version.
+file(WRITE "${CMAKE_BINARY_DIR}/version.txt" "${PROJECT_VERSION}")
+
+# --- JUCE --------------------------------------------------------------------
+include(FetchContent)
+FetchContent_Declare(JUCE
+    URL      https://github.com/juce-framework/JUCE/archive/refs/tags/9.0.7.tar.gz
+    URL_HASH SHA256=3c05d36036cd218d4102183e202175a73560b97b083ae3b31a39e02ea012d4d9
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(JUCE)
+
+# --- App ---------------------------------------------------------------------
+juce_add_gui_app(PointWave
+    PRODUCT_NAME "PointWave"
+    COMPANY_NAME "PointWave"
+    VERSION      "${PROJECT_VERSION}")
+
+target_sources(PointWave PRIVATE
+    src/Main.cpp
+    src/app/MainWindow.cpp
+    src/app/MainComponent.cpp)
+
+target_include_directories(PointWave PRIVATE src)
+
+target_compile_definitions(PointWave PRIVATE
+    POINTWAVE_VERSION="${PROJECT_VERSION}"
+    POINTWAVE_GITHUB_REPO="${POINTWAVE_GITHUB_REPO}"
+    JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:PointWave,JUCE_PRODUCT_NAME>"
+    JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:PointWave,JUCE_VERSION>"
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_USE_MP3AUDIOFORMAT=1)
+
+target_link_libraries(PointWave
+    PRIVATE
+        juce::juce_gui_extra
+        juce::juce_audio_utils
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_lto_flags
+        juce::juce_recommended_warning_flags)
+
+if(MSVC)
+    target_compile_options(PointWave PRIVATE /MP)
+endif()
+
+# --- Installer (Inno Setup) ----------------------------------------------------
+# Build with:  cmake --build build --config Release --target installer
+find_program(ISCC_EXECUTABLE ISCC
+    PATHS "C:/Program Files (x86)/Inno Setup 6"
+          "C:/Program Files/Inno Setup 6"
+          "$ENV{LOCALAPPDATA}/Programs/Inno Setup 6")
+
+if(ISCC_EXECUTABLE)
+    add_custom_target(installer
+        COMMAND "${ISCC_EXECUTABLE}" /Q
+                "/DAppVersion=${PROJECT_VERSION}"
+                "/DAppExe=$<TARGET_FILE:PointWave>"
+                "/DOutputDir=${CMAKE_BINARY_DIR}/installer"
+                "${CMAKE_SOURCE_DIR}/installer/PointWave.iss"
+        DEPENDS PointWave
+        COMMENT "Building PointWave ${PROJECT_VERSION} installer"
+        VERBATIM)
+else()
+    message(STATUS "Inno Setup (ISCC.exe) not found: the 'installer' target is unavailable")
+endif()

@@ -1,0 +1,200 @@
+#include "audio/PlaybackEngine.h"
+
+namespace pointwave
+{
+namespace
+{
+// 4-point, 3rd-order Hermite interpolation. Returns x0 exactly when t == 0.
+inline float hermite (float xm1, float x0, float x1, float x2, float t) noexcept
+{
+    const float c = (x1 - xm1) * 0.5f;
+    const float v = x0 - x1;
+    const float w = c + v;
+    const float a = w + v + (x2 - x0) * 0.5f;
+    const float b = w + a;
+    return ((((a * t) - b) * t + c) * t + x0);
+}
+
+inline void storeMax (std::atomic<float>& target, float value) noexcept
+{
+    auto prev = target.load (std::memory_order_relaxed);
+    while (value > prev && ! target.compare_exchange_weak (prev, value, std::memory_order_relaxed)) {}
+}
+} // namespace
+
+PlaybackEngine::PlaybackEngine() = default;
+
+PlaybackEngine::~PlaybackEngine()
+{
+    deviceManager.removeAudioCallback (this);
+    deviceManager.closeAudioDevice();
+}
+
+void PlaybackEngine::initialise (const juce::XmlElement* savedState)
+{
+    deviceManager.initialise (0, 2, savedState, true);
+    deviceManager.addAudioCallback (this);
+}
+
+juce::String PlaybackEngine::getOutputDeviceName() const
+{
+    if (auto* device = deviceManager.getCurrentAudioDevice())
+        return device->getName();
+    return "No output device";
+}
+
+void PlaybackEngine::setSource (std::shared_ptr<const AudioData> newSource)
+{
+    stop();
+
+    if (current != nullptr)
+    {
+        // A callback that started before the swap may still be reading the old
+        // source; once two more callbacks have completed it's safe to free.
+        retired.push_back ({ std::move (current), callbackCount.load() + 2 });
+        startTimer (50);
+    }
+
+    current = std::move (newSource);
+    source.store (current.get());
+}
+
+void PlaybackEngine::play (juce::int64 from, juce::int64 endAt)
+{
+    endPos.store (endAt);
+    seekRequest.store (from);
+    reportedPos.store ((double) from);
+    reachedEnd.store (false);
+    playing.store (true);
+}
+
+void PlaybackEngine::stop()
+{
+    playing.store (false);
+}
+
+void PlaybackEngine::setLoop (bool enabled, juce::int64 start, juce::int64 end)
+{
+    loopStart.store (start);
+    loopEnd.store (end);
+    loopEnabled.store (enabled && end > start);
+}
+
+void PlaybackEngine::getAndResetLevels (float peak[2], float rms[2]) noexcept
+{
+    for (int i = 0; i < 2; ++i)
+    {
+        peak[i] = peakLevel[i].exchange (0.0f);
+        rms[i]  = rmsLevel[i].exchange (0.0f);
+    }
+}
+
+void PlaybackEngine::timerCallback()
+{
+    const bool running = deviceRunning.load();
+    const auto count = callbackCount.load();
+
+    std::erase_if (retired, [&] (const Retired& r) { return ! running || count >= r.safeAfterCallback; });
+
+    if (retired.empty())
+        stopTimer();
+}
+
+void PlaybackEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
+{
+    deviceRate.store (device->getCurrentSampleRate());
+    deviceRunning.store (true);
+}
+
+void PlaybackEngine::audioDeviceStopped()
+{
+    deviceRunning.store (false);
+}
+
+void PlaybackEngine::audioDeviceIOCallbackWithContext (const float* const*, int,
+                                                       float* const* outputChannelData, int numOutputChannels,
+                                                       int numSamples, const juce::AudioIODeviceCallbackContext&)
+{
+    for (int ch = 0; ch < numOutputChannels; ++ch)
+        if (outputChannelData[ch] != nullptr)
+            juce::FloatVectorOperations::clear (outputChannelData[ch], numSamples);
+
+    const auto* src = source.load();
+
+    if (src != nullptr && playing.load())
+    {
+        const auto seek = seekRequest.exchange (-1);
+        if (seek >= 0)
+            position = (double) seek;
+
+        const auto n = src->numSamples;
+        const double ratio = src->sampleRate / deviceRate.load();
+        const bool looping = loopEnabled.load();
+        const auto ls = (double) loopStart.load();
+        const auto le = (double) loopEnd.load();
+        const auto endAt = juce::jlimit<juce::int64> (0, n, endPos.load() > 0 ? endPos.load() : n);
+
+        const float* srcChannels[2] = { src->buffer.getReadPointer (0),
+                                        src->buffer.getReadPointer (juce::jmin (1, src->numChannels - 1)) };
+
+        auto sampleAt = [n] (const float* d, juce::int64 i) noexcept
+        {
+            return d[juce::jlimit<juce::int64> (0, n - 1, i)];
+        };
+
+        bool finished = false;
+        int i = 0;
+        for (; i < numSamples; ++i)
+        {
+            if (looping && position >= le)
+                position = ls + std::fmod (position - ls, le - ls);
+            else if (! looping && position >= (double) endAt)
+            {
+                finished = true;
+                break;
+            }
+
+            const auto idx = (juce::int64) position;
+            const auto t = (float) (position - (double) idx);
+
+            for (int ch = 0; ch < juce::jmin (numOutputChannels, 2); ++ch)
+            {
+                if (outputChannelData[ch] == nullptr)
+                    continue;
+
+                // Mono files play on both channels.
+                const float* d = srcChannels[src->numChannels == 1 ? 0 : ch];
+                outputChannelData[ch][i] = hermite (sampleAt (d, idx - 1), sampleAt (d, idx),
+                                                    sampleAt (d, idx + 1), sampleAt (d, idx + 2), t);
+            }
+
+            position += ratio;
+        }
+
+        reportedPos.store (position);
+
+        if (finished)
+        {
+            playing.store (false);
+            reachedEnd.store (true);
+        }
+    }
+
+    for (int ch = 0; ch < juce::jmin (numOutputChannels, 2); ++ch)
+    {
+        const float* d = outputChannelData[ch];
+        if (d == nullptr || numSamples <= 0)
+            continue;
+
+        const auto range = juce::FloatVectorOperations::findMinAndMax (d, numSamples);
+        float sumSquares = 0.0f;
+        for (int i = 0; i < numSamples; ++i)
+            sumSquares += d[i] * d[i];
+
+        storeMax (peakLevel[ch], juce::jmax (-range.getStart(), range.getEnd()));
+        storeMax (rmsLevel[ch], std::sqrt (sumSquares / (float) numSamples));
+    }
+
+    callbackCount.fetch_add (1);
+}
+} // namespace pointwave

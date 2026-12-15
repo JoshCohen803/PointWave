@@ -1,0 +1,37 @@
+#pragma once
+
+#include "audio/AudioData.h"
+
+namespace pointwave
+{
+// One open file: its audio plus the per-file view and selection state.
+// Lives on the message thread; only loadProgress is touched by the loader thread.
+struct AudioDocument
+{
+    explicit AudioDocument (juce::File f) : file (std::move (f)) {}
+
+    juce::File file;
+    juce::String formatName;
+    int bitsPerSample = 0;
+    bool isCompressed = false;
+
+    std::shared_ptr<const AudioData> data; // null while loading or if loading failed
+    std::atomic<float> loadProgress { 0.0f };
+    bool loading = true;
+    juce::String error;
+
+    // View state, kept per file so switching files restores it.
+    bool fitToWindow = true;
+    double viewStart = 0.0;       // first visible sample
+    double samplesPerPixel = 1.0;
+
+    juce::int64 cursor = 0;
+    juce::int64 selStart = 0, selEnd = 0;
+
+    bool isReady() const noexcept         { return data != nullptr; }
+    bool hasSelection() const noexcept    { return selEnd > selStart; }
+    void clearSelection() noexcept        { selStart = selEnd = 0; }
+    juce::int64 getNumSamples() const     { return data ? data->numSamples : 0; }
+    double getSampleRate() const          { return data ? data->sampleRate : 44100.0; }
+};
+} // namespace pointwave

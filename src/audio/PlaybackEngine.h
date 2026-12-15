@@ -1,0 +1,74 @@
+#pragma once
+
+#include "audio/AudioData.h"
+#include <juce_audio_devices/juce_audio_devices.h>
+
+namespace pointwave
+{
+// Plays one in-memory AudioData through the Windows output device.
+//
+// Real-time rules: the audio callback never locks, allocates or touches files.
+// The message thread talks to it only through atomics. A source that is swapped
+// out is kept alive on the message thread until the audio thread can no longer
+// be reading it.
+class PlaybackEngine final : public juce::AudioIODeviceCallback,
+                             private juce::Timer
+{
+public:
+    PlaybackEngine();
+    ~PlaybackEngine() override;
+
+    // Opens the output device, restoring the saved device settings if there are any.
+    void initialise (const juce::XmlElement* savedState);
+    juce::AudioDeviceManager& getDeviceManager() noexcept { return deviceManager; }
+    juce::String getOutputDeviceName() const;
+
+    // Message thread only. Stops playback.
+    void setSource (std::shared_ptr<const AudioData> newSource);
+
+    // Starts (or, while playing, jumps) playback at 'from', stopping at 'endAt'.
+    void play (juce::int64 from, juce::int64 endAt);
+    void stop();
+    void setLoop (bool enabled, juce::int64 start, juce::int64 end);
+
+    bool isPlaying() const noexcept               { return playing.load(); }
+    juce::int64 getPosition() const noexcept      { return (juce::int64) reportedPos.load(); }
+    bool consumeReachedEnd() noexcept             { return reachedEnd.exchange (false); }
+
+    // Highest peak and RMS (linear) per output channel since the last call.
+    void getAndResetLevels (float peak[2], float rms[2]) noexcept;
+
+    // AudioIODeviceCallback (audio thread)
+    void audioDeviceIOCallbackWithContext (const float* const* inputChannelData, int numInputChannels,
+                                           float* const* outputChannelData, int numOutputChannels,
+                                           int numSamples, const juce::AudioIODeviceCallbackContext&) override;
+    void audioDeviceAboutToStart (juce::AudioIODevice* device) override;
+    void audioDeviceStopped() override;
+
+private:
+    void timerCallback() override;
+
+    juce::AudioDeviceManager deviceManager;
+
+    // Message-thread ownership of the current and retired sources.
+    std::shared_ptr<const AudioData> current;
+    struct Retired
+    {
+        std::shared_ptr<const AudioData> data;
+        juce::uint64 safeAfterCallback;
+    };
+    std::vector<Retired> retired;
+
+    // Shared with the audio thread.
+    std::atomic<const AudioData*> source { nullptr };
+    std::atomic<bool> playing { false }, reachedEnd { false }, loopEnabled { false }, deviceRunning { false };
+    std::atomic<juce::int64> seekRequest { -1 }, endPos { 0 }, loopStart { 0 }, loopEnd { 0 };
+    std::atomic<double> reportedPos { 0.0 }, deviceRate { 44100.0 };
+    std::atomic<juce::uint64> callbackCount { 0 };
+    std::atomic<float> peakLevel[2] {}, rmsLevel[2] {};
+
+    double position = 0.0; // audio thread only
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PlaybackEngine)
+};
+} // namespace pointwave

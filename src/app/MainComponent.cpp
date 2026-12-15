@@ -1,10 +1,14 @@
 #include "app/MainComponent.h"
 #include "app/CommandIDs.h"
+#include "app/SettingsComponent.h"
+#include "util/TimeFormat.h"
 
 namespace pointwave
 {
 namespace
 {
+constexpr double jumpSeconds = 5.0;
+
 // A greyed-out menu entry for a feature that hasn't been built yet.
 void addPlaceholder (juce::PopupMenu& menu, const juce::String& text, const juce::String& shortcut = {})
 {
@@ -13,34 +17,518 @@ void addPlaceholder (juce::PopupMenu& menu, const juce::String& text, const juce
     item.shortcutKeyDescription = shortcut;
     menu.addItem (std::move (item));
 }
+
+juce::String channelDescription (int numChannels)
+{
+    switch (numChannels)
+    {
+        case 1:  return "Mono";
+        case 2:  return "Stereo";
+        default: return juce::String (numChannels) + " channels";
+    }
+}
 } // namespace
 
 MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
     : commands (commandManager)
 {
+    juce::PropertiesFile::Options options;
+    options.applicationName = "PointWave";
+    options.filenameSuffix = ".settings";
+    options.folderName = "PointWave";
+    options.osxLibrarySubFolder = "Application Support";
+    appProperties.setStorageParameters (options);
+
+    formatManager.registerBasicFormats();
+
+    auto savedDevice = appProperties.getUserSettings()->getXmlValue ("audioDevice");
+    engine.initialise (savedDevice.get());
+    engine.getDeviceManager().addChangeListener (this);
+
+    addAndMakeVisible (toolbar);
+    addAndMakeVisible (fileList);
+    addAndMakeVisible (waveform);
+    addAndMakeVisible (meter);
+    addAndMakeVisible (statusBar);
+
+    auto bind = [this] (juce::Button& b, juce::CommandID id) { b.onClick = [this, id] { commands.invokeDirectly (id, true); }; };
+    bind (toolbar.open, CommandIDs::fileOpen);
+    bind (toolbar.toStart, CommandIDs::transportGoToStart);
+    bind (toolbar.rewind, CommandIDs::transportRewind);
+    bind (toolbar.play, CommandIDs::transportPlayStop);
+    bind (toolbar.stop, CommandIDs::transportStop);
+    bind (toolbar.fastForward, CommandIDs::transportFastForward);
+    bind (toolbar.toEnd, CommandIDs::transportGoToEnd);
+    bind (toolbar.loop, CommandIDs::transportLoop);
+    bind (toolbar.zoomIn, CommandIDs::viewZoomIn);
+    bind (toolbar.zoomOut, CommandIDs::viewZoomOut);
+    bind (toolbar.zoomFit, CommandIDs::viewZoomFit);
+    bind (toolbar.settings, CommandIDs::editSettings);
+
+    fileList.onSelect = [this] (int index) { setActive (index); };
+
+    waveform.onCursorSet = [this] (juce::int64 sample)
+    {
+        if (engine.isPlaying())
+        {
+            // Clicking while playing jumps playback there, like ocenaudio.
+            playEnd = activeDoc()->getNumSamples();
+            updateLoopRegion();
+            engine.play (sample, playEnd);
+        }
+        updateLoopRegion();
+        updateLcd();
+    };
+    waveform.onSelectionChanged = [this] { updateLoopRegion(); updateLcd(); updateStatus(); };
+
     setApplicationCommandManagerToWatch (&commands);
     setSize (1280, 800);
+
+    updateStatus();
+    updateLcd();
+    startTimerHz (30);
 }
 
 MainComponent::~MainComponent()
 {
+    shuttingDown = true;
+    loader.removeAllJobs (true, 10000);
+    stopTimer();
+    engine.getDeviceManager().removeChangeListener (this);
     setApplicationCommandManagerToWatch (nullptr);
 }
 
-void MainComponent::paint (juce::Graphics& g)
+void MainComponent::saveSettings()
 {
-    g.fillAll (juce::Colour (0xfff0f0f0));
-
-    auto area = getLocalBounds().reduced (8);
-    g.setColour (juce::Colour (0xff0e5a5f));
-    g.fillRect (area);
-
-    g.setColour (juce::Colours::white.withAlpha (0.6f));
-    g.setFont (juce::FontOptions (15.0f));
-    g.drawText ("PointWave " + juce::String (POINTWAVE_VERSION), area, juce::Justification::centred);
+    if (auto xml = engine.getDeviceManager().createStateXml())
+        appProperties.getUserSettings()->setValue ("audioDevice", xml.get());
+    appProperties.saveIfNeeded();
 }
 
-// --- Menu bar ------------------------------------------------------------------
+// --- Layout --------------------------------------------------------------------------
+
+void MainComponent::paint (juce::Graphics& g)
+{
+    g.fillAll (theme::windowBg);
+}
+
+void MainComponent::paintOverChildren (juce::Graphics& g)
+{
+    if (dragOver)
+    {
+        g.setColour (juce::Colour (0xff0078d4));
+        g.drawRect (getLocalBounds(), 3);
+    }
+}
+
+void MainComponent::resized()
+{
+    auto r = getLocalBounds();
+    toolbar.setBounds (r.removeFromTop (46));
+    statusBar.setBounds (r.removeFromBottom (24));
+    fileList.setBounds (r.removeFromLeft (240));
+    meter.setBounds (r.removeFromRight (66));
+    waveform.setBounds (r.reduced (4, 4));
+}
+
+// --- Documents -----------------------------------------------------------------------
+
+AudioDocument* MainComponent::activeDoc() const
+{
+    return juce::isPositiveAndBelow (active, (int) docs.size()) ? docs[(size_t) active].get() : nullptr;
+}
+
+bool MainComponent::hasReadyDoc() const
+{
+    auto* doc = activeDoc();
+    return doc != nullptr && doc->isReady();
+}
+
+void MainComponent::openFiles (const juce::Array<juce::File>& files)
+{
+    int firstIndex = -1;
+
+    for (const auto& file : files)
+    {
+        if (! file.existsAsFile())
+            continue;
+
+        auto existing = std::find_if (docs.begin(), docs.end(), [&] (const auto& d) { return d->file == file; });
+        if (existing != docs.end())
+        {
+            if (firstIndex < 0)
+                firstIndex = (int) std::distance (docs.begin(), existing);
+            continue;
+        }
+
+        auto doc = std::make_shared<AudioDocument> (file);
+        docs.push_back (doc);
+        if (firstIndex < 0)
+            firstIndex = (int) docs.size() - 1;
+
+        juce::Component::SafePointer<MainComponent> safeThis (this);
+        auto* cancelFlag = &shuttingDown;
+
+        loader.addJob ([doc, safeThis, cancelFlag]
+        {
+            auto result = loadAudioFile (doc->file, doc->loadProgress, [cancelFlag] { return cancelFlag->load(); });
+
+            if (! cancelFlag->load())
+                juce::MessageManager::callAsync ([doc, safeThis, result]
+                {
+                    if (auto* self = safeThis.getComponent())
+                        self->onLoadFinished (doc, result);
+                });
+        });
+    }
+
+    if (! files.isEmpty())
+        appProperties.getUserSettings()->setValue ("lastFolder", files.getFirst().getParentDirectory().getFullPathName());
+
+    fileList.refresh();
+    if (firstIndex >= 0)
+        setActive (firstIndex);
+}
+
+void MainComponent::onLoadFinished (const std::shared_ptr<AudioDocument>& doc, LoadResult result)
+{
+    doc->loading = false;
+
+    if (result.data != nullptr)
+    {
+        doc->data = std::move (result.data);
+        doc->formatName = result.formatName;
+        doc->bitsPerSample = result.bitsPerSample;
+        doc->isCompressed = result.isCompressed;
+    }
+    else
+    {
+        doc->error = result.error.isNotEmpty() ? result.error : juce::String ("Couldn't read the file");
+    }
+
+    if (activeDoc() == doc.get())
+    {
+        engine.setSource (doc->data);
+        waveform.documentChanged();
+        updateLoopRegion();
+    }
+
+    fileList.refresh();
+    commands.commandStatusChanged();
+    updateStatus();
+    updateLcd();
+}
+
+void MainComponent::setActive (int index)
+{
+    if (engine.isPlaying())
+        stopPlayback();
+
+    active = juce::isPositiveAndBelow (index, (int) docs.size()) ? index : -1;
+    auto doc = active >= 0 ? docs[(size_t) active] : nullptr;
+
+    engine.setSource (doc != nullptr ? doc->data : nullptr);
+    waveform.setDocument (doc);
+    fileList.setActiveIndex (active);
+    meter.reset();
+
+    updateLoopRegion();
+    commands.commandStatusChanged();
+    updateStatus();
+    updateLcd();
+}
+
+void MainComponent::closeActive()
+{
+    if (active < 0)
+        return;
+
+    stopPlayback();
+    docs.erase (docs.begin() + active);
+    const auto next = juce::jmin (active, (int) docs.size() - 1);
+    active = -1;
+    fileList.refresh();
+    setActive (next);
+}
+
+void MainComponent::showOpenDialog()
+{
+    const auto lastFolder = appProperties.getUserSettings()->getValue ("lastFolder");
+    const auto start = lastFolder.isNotEmpty() ? juce::File (lastFolder)
+                                               : juce::File::getSpecialLocation (juce::File::userMusicDirectory);
+
+    chooser = std::make_unique<juce::FileChooser> ("Open audio files", start, formatManager.getWildcardForAllFormats());
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+                              | juce::FileBrowserComponent::canSelectMultipleItems,
+                          [this] (const juce::FileChooser& fc) { openFiles (fc.getResults()); });
+}
+
+// --- Transport -----------------------------------------------------------------------
+
+void MainComponent::togglePlay()
+{
+    if (engine.isPlaying())
+        stopPlayback();
+    else
+        startPlayback();
+}
+
+void MainComponent::startPlayback()
+{
+    auto* doc = activeDoc();
+    if (doc == nullptr || ! doc->isReady())
+        return;
+
+    const auto n = doc->getNumSamples();
+    juce::int64 from = doc->cursor;
+    playEnd = n;
+
+    if (doc->hasSelection())
+    {
+        // With a selection, play just the selection.
+        from = doc->selStart;
+        playEnd = doc->selEnd;
+    }
+    else if (from >= n)
+    {
+        from = doc->cursor = 0;
+    }
+
+    updateLoopRegion();
+    engine.play (from, playEnd);
+    waveform.setPlayhead (from);
+    updateStatus();
+}
+
+void MainComponent::stopPlayback()
+{
+    engine.stop();
+    waveform.setPlayhead (-1);
+    updateStatus();
+    updateLcd();
+}
+
+void MainComponent::jumpBy (double seconds)
+{
+    auto* doc = activeDoc();
+    if (doc == nullptr || ! doc->isReady())
+        return;
+
+    const auto n = doc->getNumSamples();
+    const auto delta = (juce::int64) (seconds * doc->getSampleRate());
+
+    if (engine.isPlaying())
+    {
+        const auto target = juce::jlimit<juce::int64> (0, n, engine.getPosition() + delta);
+        engine.play (target, playEnd);
+        waveform.setPlayhead (target);
+        waveform.ensureVisible (target);
+    }
+    else
+    {
+        doc->cursor = juce::jlimit<juce::int64> (0, n, doc->cursor + delta);
+        waveform.ensureVisible (doc->cursor);
+    }
+    updateLcd();
+}
+
+void MainComponent::goTo (juce::int64 sample)
+{
+    auto* doc = activeDoc();
+    if (doc == nullptr || ! doc->isReady())
+        return;
+
+    doc->cursor = juce::jlimit<juce::int64> (0, doc->getNumSamples(), sample);
+    doc->clearSelection();
+
+    if (engine.isPlaying())
+    {
+        playEnd = doc->getNumSamples();
+        updateLoopRegion();
+        engine.play (doc->cursor, playEnd);
+    }
+    updateLoopRegion();
+    waveform.ensureVisible (doc->cursor);
+    updateLcd();
+    updateStatus();
+}
+
+void MainComponent::selectAll()
+{
+    auto* doc = activeDoc();
+    if (doc == nullptr || ! doc->isReady())
+        return;
+
+    doc->selStart = 0;
+    doc->selEnd = doc->getNumSamples();
+    doc->cursor = 0;
+    waveform.repaint();
+    updateLoopRegion();
+    updateLcd();
+    updateStatus();
+}
+
+void MainComponent::selectNone()
+{
+    if (auto* doc = activeDoc())
+    {
+        doc->clearSelection();
+        waveform.repaint();
+        updateLoopRegion();
+        updateLcd();
+        updateStatus();
+    }
+}
+
+void MainComponent::updateLoopRegion()
+{
+    auto* doc = activeDoc();
+    if (doc == nullptr || ! doc->isReady())
+    {
+        engine.setLoop (false, 0, 0);
+        return;
+    }
+
+    if (doc->hasSelection())
+        engine.setLoop (loopOn, doc->selStart, doc->selEnd);
+    else
+        engine.setLoop (loopOn, 0, doc->getNumSamples());
+}
+
+// --- Periodic UI refresh -------------------------------------------------------------
+
+void MainComponent::timerCallback()
+{
+    const auto now = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    const auto dt = juce::jlimit (0.0, 0.2, now - lastTimerSeconds);
+    lastTimerSeconds = now;
+
+    if (engine.consumeReachedEnd())
+        stopPlayback();
+
+    const bool playing = engine.isPlaying();
+    if (playing)
+        waveform.setPlayhead (engine.getPosition());
+
+    float peak[2], rms[2];
+    engine.getAndResetLevels (peak, rms);
+    meter.push (peak, rms, dt);
+
+    if (std::any_of (docs.begin(), docs.end(), [] (const auto& d) { return d->loading; }))
+    {
+        fileList.refresh();
+        if (auto* doc = activeDoc(); doc != nullptr && doc->loading)
+            waveform.repaint();
+    }
+
+    toolbar.play.setToggleState (playing, juce::dontSendNotification);
+    toolbar.loop.setToggleState (loopOn, juce::dontSendNotification);
+
+    updateLcd();
+    updateStatus();
+}
+
+void MainComponent::updateLcd()
+{
+    auto* doc = activeDoc();
+    if (doc == nullptr || ! doc->isReady())
+    {
+        toolbar.lcd.setTimes (0.0, 0.0, -1.0);
+        return;
+    }
+
+    const auto sr = doc->getSampleRate();
+    const auto n = doc->getNumSamples();
+    const auto selLength = doc->hasSelection() ? (double) (doc->selEnd - doc->selStart) / sr : -1.0;
+
+    if (engine.isPlaying())
+    {
+        const auto pos = juce::jmin (engine.getPosition(), n);
+        const auto end = loopOn ? n : playEnd;
+        toolbar.lcd.setTimes ((double) pos / sr, (double) juce::jmax<juce::int64> (0, end - pos) / sr, selLength);
+    }
+    else
+    {
+        toolbar.lcd.setTimes ((double) doc->cursor / sr, (double) (n - doc->cursor) / sr, selLength);
+    }
+}
+
+void MainComponent::updateStatus()
+{
+    juce::StringArray sections;
+    auto* doc = activeDoc();
+
+    if (doc == nullptr)
+        sections.add ("Ready");
+    else if (doc->loading)
+        sections.add ("Loading...");
+    else if (engine.isPlaying())
+        sections.add (loopOn ? "Playing (loop)" : "Playing");
+    else
+        sections.add ("Stopped");
+
+    if (doc != nullptr && doc->isReady())
+    {
+        const auto& data = *doc->data;
+        const auto khz = data.sampleRate / 1000.0;
+        juce::StringArray format;
+        format.add (juce::String (khz, khz == std::floor (khz) ? 0 : 1) + " kHz");
+        if (! doc->isCompressed && doc->bitsPerSample > 0)
+            format.add (juce::String (doc->bitsPerSample) + "-bit");
+        format.add (channelDescription (data.numChannels));
+        format.add (doc->formatName.toUpperCase());
+        sections.add (format.joinIntoString (", "));
+        sections.add ("Length " + formatTimeShort (data.getLengthSeconds(), 3));
+
+        if (doc->hasSelection())
+            sections.add ("Selection " + formatTimeShort ((double) (doc->selEnd - doc->selStart) / data.sampleRate, 3));
+    }
+
+    sections.add ("Output: " + engine.getOutputDeviceName());
+    statusBar.setSections (sections);
+}
+
+void MainComponent::changeListenerCallback (juce::ChangeBroadcaster*)
+{
+    // Output device changed in Settings.
+    saveSettings();
+    updateStatus();
+}
+
+// --- Drag and drop -------------------------------------------------------------------
+
+bool MainComponent::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    for (const auto& f : files)
+        if (formatManager.findFormatForFileExtension (juce::File (f).getFileExtension()) != nullptr)
+            return true;
+    return false;
+}
+
+void MainComponent::fileDragEnter (const juce::StringArray&, int, int)
+{
+    dragOver = true;
+    repaint();
+}
+
+void MainComponent::fileDragExit (const juce::StringArray&)
+{
+    dragOver = false;
+    repaint();
+}
+
+void MainComponent::filesDropped (const juce::StringArray& files, int, int)
+{
+    dragOver = false;
+    repaint();
+
+    juce::Array<juce::File> toOpen;
+    for (const auto& f : files)
+        toOpen.add (juce::File (f));
+    openFiles (toOpen);
+}
+
+// --- Menu bar ------------------------------------------------------------------------
 
 juce::StringArray MainComponent::getMenuBarNames()
 {
@@ -55,7 +543,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
     {
         case 0: // File
             menu.addCommandItem (&commands, CommandIDs::fileOpen);
-            addPlaceholder (menu, "Close");
+            menu.addCommandItem (&commands, CommandIDs::fileClose);
             menu.addSeparator();
             menu.addCommandItem (&commands, juce::StandardApplicationCommandIDs::quit);
             break;
@@ -69,23 +557,31 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             addPlaceholder (menu, "Paste", "Ctrl+V");
             addPlaceholder (menu, "Delete", "Del");
             menu.addSeparator();
-            addPlaceholder (menu, "Select All", "Ctrl+A");
+            menu.addCommandItem (&commands, CommandIDs::editSelectAll);
+            menu.addCommandItem (&commands, CommandIDs::editSelectNone);
+            menu.addSeparator();
+            menu.addCommandItem (&commands, CommandIDs::editSettings);
             break;
 
         case 2: // View
-            addPlaceholder (menu, "Zoom In");
-            addPlaceholder (menu, "Zoom Out");
-            addPlaceholder (menu, "Zoom to Fit");
+            menu.addCommandItem (&commands, CommandIDs::viewZoomIn);
+            menu.addCommandItem (&commands, CommandIDs::viewZoomOut);
+            menu.addCommandItem (&commands, CommandIDs::viewZoomFit);
             menu.addSeparator();
             addPlaceholder (menu, "Spectrogram");
             addPlaceholder (menu, "Dark Theme");
             break;
 
         case 3: // Controls
-            addPlaceholder (menu, "Play / Stop", "Space");
-            addPlaceholder (menu, "Rewind");
-            addPlaceholder (menu, "Fast Forward");
-            addPlaceholder (menu, "Loop Selection");
+            menu.addCommandItem (&commands, CommandIDs::transportPlayStop);
+            menu.addCommandItem (&commands, CommandIDs::transportStop);
+            menu.addSeparator();
+            menu.addCommandItem (&commands, CommandIDs::transportRewind);
+            menu.addCommandItem (&commands, CommandIDs::transportFastForward);
+            menu.addCommandItem (&commands, CommandIDs::transportGoToStart);
+            menu.addCommandItem (&commands, CommandIDs::transportGoToEnd);
+            menu.addSeparator();
+            menu.addCommandItem (&commands, CommandIDs::transportLoop);
             break;
 
         case 4: addPlaceholder (menu, "(Effects arrive in v3)"); break;
@@ -102,7 +598,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
     return menu;
 }
 
-// --- Commands --------------------------------------------------------------------
+// --- Commands ------------------------------------------------------------------------
 
 juce::ApplicationCommandTarget* MainComponent::getNextCommandTarget()
 {
@@ -111,17 +607,109 @@ juce::ApplicationCommandTarget* MainComponent::getNextCommandTarget()
 
 void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
 {
-    c.addArray ({ CommandIDs::fileOpen, CommandIDs::helpAbout });
+    c.addArray ({ CommandIDs::fileOpen, CommandIDs::fileClose,
+                  CommandIDs::editSelectAll, CommandIDs::editSelectNone, CommandIDs::editSettings,
+                  CommandIDs::viewZoomIn, CommandIDs::viewZoomOut, CommandIDs::viewZoomFit,
+                  CommandIDs::transportPlayStop, CommandIDs::transportStop,
+                  CommandIDs::transportRewind, CommandIDs::transportFastForward,
+                  CommandIDs::transportGoToStart, CommandIDs::transportGoToEnd, CommandIDs::transportLoop,
+                  CommandIDs::helpAbout });
 }
 
 void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info)
 {
+    const auto ctrl = juce::ModifierKeys::commandModifier;
+    const bool ready = hasReadyDoc();
+
     switch (id)
     {
         case CommandIDs::fileOpen:
-            info.setInfo ("Open...", "Open an audio file", "File", 0);
-            info.addDefaultKeypress ('o', juce::ModifierKeys::commandModifier);
-            info.setActive (false); // File loading arrives in step 2.
+            info.setInfo ("Open...", "Open audio files", "File", 0);
+            info.addDefaultKeypress ('o', ctrl);
+            break;
+
+        case CommandIDs::fileClose:
+            info.setInfo ("Close", "Close the current file", "File", 0);
+            info.addDefaultKeypress ('w', ctrl);
+            info.setActive (activeDoc() != nullptr);
+            break;
+
+        case CommandIDs::editSelectAll:
+            info.setInfo ("Select All", "Select the whole file", "Edit", 0);
+            info.addDefaultKeypress ('a', ctrl);
+            info.setActive (ready);
+            break;
+
+        case CommandIDs::editSelectNone:
+            info.setInfo ("Select None", "Clear the selection", "Edit", 0);
+            info.addDefaultKeypress (juce::KeyPress::escapeKey, 0);
+            info.setActive (ready);
+            break;
+
+        case CommandIDs::editSettings:
+            info.setInfo ("Settings...", "Audio output and other settings", "Edit", 0);
+            info.addDefaultKeypress (',', ctrl);
+            break;
+
+        case CommandIDs::viewZoomIn:
+            info.setInfo ("Zoom In", "Zoom in", "View", 0);
+            info.addDefaultKeypress ('=', ctrl);
+            info.addDefaultKeypress (juce::KeyPress::numberPadAdd, ctrl);
+            info.setActive (ready);
+            break;
+
+        case CommandIDs::viewZoomOut:
+            info.setInfo ("Zoom Out", "Zoom out", "View", 0);
+            info.addDefaultKeypress ('-', ctrl);
+            info.addDefaultKeypress (juce::KeyPress::numberPadSubtract, ctrl);
+            info.setActive (ready);
+            break;
+
+        case CommandIDs::viewZoomFit:
+            info.setInfo ("Zoom to Fit", "Show the whole file", "View", 0);
+            info.addDefaultKeypress ('0', ctrl);
+            info.setActive (ready);
+            break;
+
+        case CommandIDs::transportPlayStop:
+            info.setInfo ("Play / Stop", "Start or stop playback", "Controls", 0);
+            info.addDefaultKeypress (juce::KeyPress::spaceKey, 0);
+            info.setActive (ready);
+            break;
+
+        case CommandIDs::transportStop:
+            info.setInfo ("Stop", "Stop playback", "Controls", 0);
+            info.setActive (ready);
+            break;
+
+        case CommandIDs::transportRewind:
+            info.setInfo ("Rewind", "Jump back 5 seconds", "Controls", 0);
+            info.addDefaultKeypress (juce::KeyPress::leftKey, ctrl);
+            info.setActive (ready);
+            break;
+
+        case CommandIDs::transportFastForward:
+            info.setInfo ("Fast Forward", "Jump ahead 5 seconds", "Controls", 0);
+            info.addDefaultKeypress (juce::KeyPress::rightKey, ctrl);
+            info.setActive (ready);
+            break;
+
+        case CommandIDs::transportGoToStart:
+            info.setInfo ("Go to Start", "Move to the start of the file", "Controls", 0);
+            info.addDefaultKeypress (juce::KeyPress::homeKey, 0);
+            info.setActive (ready);
+            break;
+
+        case CommandIDs::transportGoToEnd:
+            info.setInfo ("Go to End", "Move to the end of the file", "Controls", 0);
+            info.addDefaultKeypress (juce::KeyPress::endKey, 0);
+            info.setActive (ready);
+            break;
+
+        case CommandIDs::transportLoop:
+            info.setInfo ("Loop", "Loop the selection (or the whole file)", "Controls", 0);
+            info.addDefaultKeypress ('l', ctrl);
+            info.setTicked (loopOn);
             break;
 
         case CommandIDs::helpAbout:
@@ -136,19 +724,45 @@ bool MainComponent::perform (const InvocationInfo& invocation)
 {
     switch (invocation.commandID)
     {
-        case CommandIDs::helpAbout: showAbout(); return true;
-        default: return false;
+        case CommandIDs::fileOpen:              showOpenDialog(); return true;
+        case CommandIDs::fileClose:             closeActive(); return true;
+        case CommandIDs::editSelectAll:         selectAll(); return true;
+        case CommandIDs::editSelectNone:        selectNone(); return true;
+        case CommandIDs::editSettings:          SettingsComponent::show (engine.getDeviceManager(), this); return true;
+        case CommandIDs::viewZoomIn:            waveform.zoomIn(); return true;
+        case CommandIDs::viewZoomOut:           waveform.zoomOut(); return true;
+        case CommandIDs::viewZoomFit:           waveform.zoomToFit(); return true;
+        case CommandIDs::transportPlayStop:     togglePlay(); return true;
+        case CommandIDs::transportStop:         stopPlayback(); return true;
+        case CommandIDs::transportRewind:       jumpBy (-jumpSeconds); return true;
+        case CommandIDs::transportFastForward:  jumpBy (jumpSeconds); return true;
+        case CommandIDs::transportGoToStart:    goTo (0); return true;
+
+        case CommandIDs::transportGoToEnd:
+            if (auto* d = activeDoc())
+                goTo (d->getNumSamples());
+            return true;
+
+        case CommandIDs::transportLoop:
+            loopOn = ! loopOn;
+            updateLoopRegion();
+            commands.commandStatusChanged();
+            updateStatus();
+            return true;
+
+        case CommandIDs::helpAbout:             showAbout(); return true;
+        default:                                return false;
     }
 }
 
 void MainComponent::showAbout()
 {
     juce::NativeMessageBox::showForOptionsAsync (juce::MessageBoxOptions()
-                                           .withIconType (juce::MessageBoxIconType::InfoIcon)
-                                           .withTitle ("About PointWave")
-                                           .withMessage ("PointWave " + juce::String (POINTWAVE_VERSION)
-                                                         + "\nAudio editor for radio production.")
-                                           .withButton ("OK", 1),
-                                       nullptr);
+                                                     .withIconType (juce::MessageBoxIconType::InfoIcon)
+                                                     .withTitle ("About PointWave")
+                                                     .withMessage ("PointWave " + juce::String (POINTWAVE_VERSION)
+                                                                   + "\nAudio editor for radio production.")
+                                                     .withButton ("OK", 1),
+                                                 nullptr);
 }
 } // namespace pointwave

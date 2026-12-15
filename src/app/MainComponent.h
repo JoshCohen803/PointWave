@@ -1,20 +1,34 @@
 #pragma once
 
-#include <juce_gui_extra/juce_gui_extra.h>
+#include "audio/AudioDocument.h"
+#include "audio/PlaybackEngine.h"
+#include "ui/FileList.h"
+#include "ui/LevelMeter.h"
+#include "ui/StatusBar.h"
+#include "ui/Toolbar.h"
+#include "ui/WaveformView.h"
 
 namespace pointwave
 {
-// The window's content: owns the menu bar model and (later) the toolbar,
-// sidebar, waveform view, meters and status bar.
+// The window's content: owns the open files, the playback engine and all panels,
+// and handles the menu bar and every command.
 class MainComponent final : public juce::Component,
                             public juce::MenuBarModel,
-                            public juce::ApplicationCommandTarget
+                            public juce::ApplicationCommandTarget,
+                            public juce::FileDragAndDropTarget,
+                            private juce::Timer,
+                            private juce::ChangeListener
 {
 public:
     explicit MainComponent (juce::ApplicationCommandManager& commandManager);
     ~MainComponent() override;
 
+    void openFiles (const juce::Array<juce::File>& files);
+    void saveSettings();
+
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
+    void resized() override;
 
     // MenuBarModel
     juce::StringArray getMenuBarNames() override;
@@ -27,10 +41,60 @@ public:
     void getCommandInfo (juce::CommandID, juce::ApplicationCommandInfo&) override;
     bool perform (const InvocationInfo&) override;
 
+    // FileDragAndDropTarget
+    bool isInterestedInFileDrag (const juce::StringArray& files) override;
+    void fileDragEnter (const juce::StringArray&, int, int) override;
+    void fileDragExit (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray& files, int, int) override;
+
 private:
+    void timerCallback() override;
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;
+
+    AudioDocument* activeDoc() const;
+    bool hasReadyDoc() const;
+    void setActive (int index);
+    void closeActive();
+    void onLoadFinished (const std::shared_ptr<AudioDocument>& doc, LoadResult result);
+
+    void showOpenDialog();
     void showAbout();
 
+    void togglePlay();
+    void startPlayback();
+    void stopPlayback();
+    void jumpBy (double seconds);
+    void goTo (juce::int64 sample);
+    void selectAll();
+    void selectNone();
+    void updateLoopRegion();
+
+    void updateLcd();
+    void updateStatus();
+
     juce::ApplicationCommandManager& commands;
+    juce::ApplicationProperties appProperties;
+    juce::AudioFormatManager formatManager;
+    PlaybackEngine engine;
+
+    std::vector<std::shared_ptr<AudioDocument>> docs;
+    int active = -1;
+
+    Toolbar toolbar;
+    FileList fileList { docs };
+    WaveformView waveform;
+    LevelMeter meter;
+    StatusBar statusBar;
+    juce::TooltipWindow tooltips { this, 600 };
+
+    std::unique_ptr<juce::FileChooser> chooser;
+    bool loopOn = false;
+    bool dragOver = false;
+    juce::int64 playEnd = 0;
+    double lastTimerSeconds = 0.0;
+
+    std::atomic<bool> shuttingDown { false };
+    juce::ThreadPool loader { juce::ThreadPoolOptions {}.withNumberOfThreads (2) }; // keep last: destroyed first
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
 };

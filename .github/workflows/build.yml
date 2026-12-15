@@ -19,3 +19,5 @@ jobs:
         run: build/PointWaveTests_artefacts/Release/PointWaveTests.exe truepeak
       - name: Check built-in effects
         run: build/PointWaveTests_artefacts/Release/PointWaveTests.exe effects
+      - name: Check multitrack mixer
+        run: build/PointWaveTests_artefacts/Release/PointWaveTests.exe multitrack

@@ -47,16 +47,31 @@ void PlaybackEngine::setSource (std::shared_ptr<const AudioData> newSource)
 {
     stop();
 
-    if (current != nullptr)
-    {
-        // A callback that started before the swap may still be reading the old
-        // source; once two more callbacks have completed it's safe to free.
-        retired.push_back ({ std::move (current), callbackCount.load() + 2 });
-        startTimer (50);
-    }
-
+    retire (std::move (current));
     current = std::move (newSource);
     source.store (current.get());
+}
+
+void PlaybackEngine::setMix (std::shared_ptr<const MixSnapshot> newMix)
+{
+    if (newMix == nullptr && currentMix != nullptr)
+        stop();
+
+    auto old = std::move (currentMix);
+    currentMix = std::move (newMix);
+    mix.store (currentMix.get());
+    retire (std::move (old));
+}
+
+void PlaybackEngine::retire (std::shared_ptr<const void> old)
+{
+    if (old == nullptr)
+        return;
+
+    // A callback that started before the swap may still be reading the old data;
+    // once two more callbacks have completed it's safe to free.
+    retired.push_back ({ std::move (old), callbackCount.load() + 2 });
+    startTimer (50);
 }
 
 void PlaybackEngine::play (juce::int64 from, juce::int64 endAt)
@@ -164,56 +179,107 @@ void PlaybackEngine::audioDeviceIOCallbackWithContext (const float* const*, int,
         if (outputChannelData[ch] != nullptr)
             juce::FloatVectorOperations::clear (outputChannelData[ch], numSamples);
 
-    const auto* src = source.load();
+    const auto* mixSrc = mix.load();
+    const auto* src = mixSrc == nullptr ? source.load() : nullptr;
 
-    if (src != nullptr && playing.load())
+    if ((src != nullptr || mixSrc != nullptr) && playing.load())
     {
         const auto seek = seekRequest.exchange (-1);
         if (seek >= 0)
             position = (double) seek;
 
-        const auto n = src->numSamples;
-        const double ratio = src->sampleRate / deviceRate.load();
+        const auto n = mixSrc != nullptr ? mixSrc->numSamples : src->numSamples;
+        const double ratio = (mixSrc != nullptr ? mixSrc->sampleRate : src->sampleRate) / deviceRate.load();
         const bool looping = loopEnabled.load();
         const auto ls = (double) loopStart.load();
         const auto le = (double) loopEnd.load();
         const auto endAt = juce::jlimit<juce::int64> (0, n, endPos.load() > 0 ? endPos.load() : n);
 
-        const float* srcChannels[2] = { src->buffer.getReadPointer (0),
-                                        src->buffer.getReadPointer (juce::jmin (1, src->numChannels - 1)) };
-
-        auto sampleAt = [n] (const float* d, juce::int64 i) noexcept
-        {
-            return d[juce::jlimit<juce::int64> (0, n - 1, i)];
-        };
-
         bool finished = false;
         int i = 0;
-        for (; i < numSamples; ++i)
+        int meterChannels = 2;
+
+        if (mixSrc != nullptr)
         {
-            if (looping && position >= le)
-                position = ls + std::fmod (position - ls, le - ls);
-            else if (! looping && position >= (double) endAt)
+            // Multitrack: mix in chunks that stop at the loop or end point.
+            float* mixL = mixScratch.getWritePointer (0);
+            float* mixR = mixScratch.getWritePointer (1);
+            const int capacity = mixScratch.getNumSamples();
+
+            while (i < numSamples)
             {
-                finished = true;
-                break;
+                if (looping && position >= le)
+                    position = ls + std::fmod (position - ls, le - ls);
+                else if (! looping && position >= (double) endAt)
+                {
+                    finished = true;
+                    break;
+                }
+
+                const double boundary = looping ? le : (double) endAt;
+                int count = juce::jmin (numSamples - i, capacity);
+                const double toBoundary = std::ceil ((boundary - position) / ratio);
+                if (toBoundary < (double) count)
+                    count = juce::jmax (1, (int) toBoundary);
+
+                juce::FloatVectorOperations::clear (mixL, count);
+                juce::FloatVectorOperations::clear (mixR, count);
+                renderMix (*mixSrc, position, ratio, mixL, mixR, count);
+
+                if (numOutputChannels == 1 && outputChannelData[0] != nullptr)
+                {
+                    juce::FloatVectorOperations::add (mixL, mixR, count);
+                    juce::FloatVectorOperations::copyWithMultiply (outputChannelData[0] + i, mixL, 0.5f, count);
+                }
+                else
+                {
+                    if (numOutputChannels > 0 && outputChannelData[0] != nullptr)
+                        juce::FloatVectorOperations::copy (outputChannelData[0] + i, mixL, count);
+                    if (numOutputChannels > 1 && outputChannelData[1] != nullptr)
+                        juce::FloatVectorOperations::copy (outputChannelData[1] + i, mixR, count);
+                }
+
+                position += ratio * count;
+                i += count;
             }
+        }
+        else
+        {
+            meterChannels = src->numChannels == 1 ? 1 : 2;
+            const float* srcChannels[2] = { src->buffer.getReadPointer (0),
+                                            src->buffer.getReadPointer (juce::jmin (1, src->numChannels - 1)) };
 
-            const auto idx = (juce::int64) position;
-            const auto t = (float) (position - (double) idx);
-
-            for (int ch = 0; ch < juce::jmin (numOutputChannels, 2); ++ch)
+            auto sampleAt = [n] (const float* d, juce::int64 i) noexcept
             {
-                if (outputChannelData[ch] == nullptr)
-                    continue;
+                return d[juce::jlimit<juce::int64> (0, n - 1, i)];
+            };
 
-                // Mono files play on both channels.
-                const float* d = srcChannels[src->numChannels == 1 ? 0 : ch];
-                outputChannelData[ch][i] = hermite (sampleAt (d, idx - 1), sampleAt (d, idx),
-                                                    sampleAt (d, idx + 1), sampleAt (d, idx + 2), t);
+            for (; i < numSamples; ++i)
+            {
+                if (looping && position >= le)
+                    position = ls + std::fmod (position - ls, le - ls);
+                else if (! looping && position >= (double) endAt)
+                {
+                    finished = true;
+                    break;
+                }
+
+                const auto idx = (juce::int64) position;
+                const auto t = (float) (position - (double) idx);
+
+                for (int ch = 0; ch < juce::jmin (numOutputChannels, 2); ++ch)
+                {
+                    if (outputChannelData[ch] == nullptr)
+                        continue;
+
+                    // Mono files play on both channels.
+                    const float* d = srcChannels[src->numChannels == 1 ? 0 : ch];
+                    outputChannelData[ch][i] = hermite (sampleAt (d, idx - 1), sampleAt (d, idx),
+                                                        sampleAt (d, idx + 1), sampleAt (d, idx + 2), t);
+                }
+
+                position += ratio;
             }
-
-            position += ratio;
         }
 
         // Live insert effect (plugin preview). Prepared for this device rate before it was
@@ -255,9 +321,9 @@ void PlaybackEngine::audioDeviceIOCallbackWithContext (const float* const*, int,
         }
         if (numOutputChannels >= 1 && outputChannelData[0] != nullptr)
         {
-            const float* meterChannels[2] = { outputChannelData[0],
-                                              numOutputChannels > 1 && outputChannelData[1] != nullptr ? outputChannelData[1] : outputChannelData[0] };
-            liveMeter.process (meterChannels, src->numChannels == 1 ? 1 : 2, i);
+            const float* meterInput[2] = { outputChannelData[0],
+                                                numOutputChannels > 1 && outputChannelData[1] != nullptr ? outputChannelData[1] : outputChannelData[0] };
+            liveMeter.process (meterInput, meterChannels, i);
             liveShortTerm.store (liveMeter.getShortTerm());
             liveMomentary.store (liveMeter.getMomentary());
         }

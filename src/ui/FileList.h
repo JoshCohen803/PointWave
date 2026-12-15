@@ -24,6 +24,7 @@ private:
     int getNumRows() override;
     void paintListBoxItem (int row, juce::Graphics&, int width, int height, bool selected) override;
     void selectedRowsChanged (int lastRowSelected) override;
+    juce::var getDragSourceDescription (const juce::SparseSet<int>& rows) override;
 
     const std::vector<std::shared_ptr<AudioDocument>>& docs;
     juce::ListBox list;

@@ -29,12 +29,13 @@ std::shared_ptr<AudioDocument> MainComponent::activeDocPtr() const
 bool MainComponent::canEdit() const
 {
     auto* doc = activeDoc();
-    return doc != nullptr && doc->isReady() && doc->processing.isEmpty() && ! previewing;
+    return ! multitrack && doc != nullptr && doc->isReady() && doc->processing.isEmpty() && ! previewing;
 }
 
 bool MainComponent::anyUnsaved() const
 {
-    return std::any_of (docs.begin(), docs.end(), [] (const auto& d) { return d->isReady() && d->isModified(); });
+    return std::any_of (docs.begin(), docs.end(), [] (const auto& d) { return d->isReady() && d->isModified(); })
+        || session.hasClips(); // sessions aren't saved: never update over one
 }
 
 void MainComponent::showEditError (const juce::String& message)
@@ -67,7 +68,8 @@ void MainComponent::setDocumentData (AudioDocument& doc, std::shared_ptr<const A
 
     if (activeDoc() == &doc)
     {
-        engine.setSource (doc.data);
+        if (! multitrack) // the mix is playing
+            engine.setSource (doc.data);
         waveform.documentChanged();
         updateLoopRegion();
     }
@@ -518,7 +520,7 @@ void MainComponent::save (std::shared_ptr<AudioDocument> doc, std::function<void
     }
 
     // MP3s (and anything else PointWave can't write) go through Save As.
-    if (doc->isCompressed || ! canSaveTo (doc->file))
+    if (doc->untitled || doc->isCompressed || ! canSaveTo (doc->file))
     {
         saveAs (doc, std::move (onDone));
         return;
@@ -633,6 +635,7 @@ void MainComponent::startSave (std::shared_ptr<AudioDocument> doc, juce::File ta
                 doc->file = target;
                 doc->formatName = target.hasFileExtension ("flac") ? "FLAC" : "WAV";
                 doc->bitsPerSample = options.bitsPerSample;
+                doc->untitled = false;
                 doc->isCompressed = false;
                 doc->history.markSaved (stateId);
             }
@@ -713,6 +716,29 @@ void MainComponent::requestQuit()
     if (std::any_of (docs.begin(), docs.end(), [] (const auto& d) { return d->saving; }))
     {
         showEditError ("PointWave is still saving a file. Try again when it's finished.");
+        return;
+    }
+
+    // Multitrack sessions aren't saved: check before throwing one away.
+    if (session.hasClips() && ! sessionDiscardConfirmed)
+    {
+        juce::Component::SafePointer<MainComponent> safeThis (this);
+        juce::NativeMessageBox::showForOptionsAsync (
+            juce::MessageBoxOptions()
+                .withIconType (juce::MessageBoxIconType::WarningIcon)
+                .withTitle ("PointWave")
+                .withMessage ("Quit and discard the multitrack session?\n\n"
+                              "Sessions aren't saved. To keep the mix, use File > Export Mixdown and save the result first.")
+                .withButton ("Quit", 1)
+                .withButton ("Cancel", 0),
+            [safeThis] (int result)
+            {
+                if (auto* self = safeThis.getComponent(); self != nullptr && result == 1)
+                {
+                    self->sessionDiscardConfirmed = true;
+                    self->requestQuit();
+                }
+            });
         return;
     }
 

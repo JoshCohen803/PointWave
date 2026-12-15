@@ -12,6 +12,7 @@
 #include "ui/UpdateBar.h"
 #include "update/UpdateManager.h"
 #include "ui/WaveformView.h"
+#include "ui/MultitrackView.h"
 
 namespace pointwave
 {
@@ -21,6 +22,7 @@ class MainComponent final : public juce::Component,
                             public juce::MenuBarModel,
                             public juce::ApplicationCommandTarget,
                             public juce::FileDragAndDropTarget,
+                            public juce::DragAndDropContainer,
                             private juce::Timer,
                             private juce::ChangeListener
 {
@@ -28,7 +30,8 @@ public:
     explicit MainComponent (juce::ApplicationCommandManager& commandManager);
     ~MainComponent() override;
 
-    void openFiles (const juce::Array<juce::File>& files);
+    // Opens the files (or finds them if already open). activate: show the first one.
+    std::vector<std::shared_ptr<AudioDocument>> openFiles (const juce::Array<juce::File>& files, bool activate = true);
     void saveSettings();
 
     // Asks about unsaved changes, then quits (or doesn't, if the user cancels).
@@ -115,6 +118,25 @@ private:
     void runPluginEffect (std::shared_ptr<juce::AudioPluginInstance> plugin, const juce::PluginDescription& description);
     void addPluginMenu (juce::PopupMenu& menu);
 
+    // Multitrack (MainComponentMultitrack.cpp)
+    void setupMultitrack();
+    void setMultitrackMode (bool on);
+    double sessionRate() const;
+    void pushSessionUndo (const juce::String& name);
+    void undoSession();
+    void redoSession();
+    void sessionEdited();
+    void addClip (const AudioDocument& doc, int track, double start);
+    void addClip (std::shared_ptr<const AudioData> data, const juce::String& name, int track, double start);
+    void addPendingClips (const std::shared_ptr<AudioDocument>& doc);
+    void sendToMultitrack();
+    void deleteSelectedClip();
+    void exportMixdown();
+    void startMultitrackPlayback();
+    void multitrackGoTo (double seconds);
+    void updateMultitrackLcd();
+    void updateMultitrackStatus (juce::StringArray& sections);
+
     void save (std::shared_ptr<AudioDocument> doc, std::function<void (bool)> onDone = {});
     void saveAs (std::shared_ptr<AudioDocument> doc, std::function<void (bool)> onDone = {});
     void startSave (std::shared_ptr<AudioDocument> doc, juce::File target, SaveOptions options,
@@ -151,6 +173,23 @@ private:
     UpdateBar updateBar { updates };
     FileList fileList { docs };
     WaveformView waveform;
+    Session session;
+    MultitrackView multitrackView { session };
+    bool multitrack = false;
+    struct SessionStep
+    {
+        Session state;
+        juce::String name;
+    };
+    std::vector<SessionStep> sessionUndo, sessionRedo;
+    struct PendingClip
+    {
+        std::weak_ptr<AudioDocument> doc; // still loading
+        int track = -1;
+        double start = 0.0;
+    };
+    std::vector<PendingClip> pendingClips;
+    bool sessionDiscardConfirmed = false;
     LevelMeter meter;
     StatusBar statusBar;
     juce::TooltipWindow tooltips { this, 600 };

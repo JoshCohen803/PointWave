@@ -33,6 +33,9 @@ enum CommandIDs : int
     viewWaveform,
     viewSpectrogram,
     viewDarkTheme,
+    viewMultitrack,
+    multitrackSend,
+    fileExportMixdown,
 
     transportPlayStop,
     transportStop,

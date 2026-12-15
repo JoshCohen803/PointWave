@@ -87,6 +87,7 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
 
     waveform.setSpectrogram (appProperties.getUserSettings()->getBoolValue ("spectrogram", false));
     applyThemeColours (appProperties.getUserSettings()->getBoolValue ("darkTheme", false));
+    setupMultitrack();
 
     addChildComponent (updateBar);
     updateBar.onDismiss = [this]
@@ -150,6 +151,7 @@ void MainComponent::resized()
     fileList.setBounds (r.removeFromLeft (240));
     meter.setBounds (r.removeFromRight (66));
     waveform.setBounds (r.reduced (4, 4));
+    multitrackView.setBounds (r.reduced (4, 4));
 }
 
 // --- Documents -----------------------------------------------------------------------
@@ -165,8 +167,9 @@ bool MainComponent::hasReadyDoc() const
     return doc != nullptr && doc->isReady();
 }
 
-void MainComponent::openFiles (const juce::Array<juce::File>& files)
+std::vector<std::shared_ptr<AudioDocument>> MainComponent::openFiles (const juce::Array<juce::File>& files, bool activate)
 {
+    std::vector<std::shared_ptr<AudioDocument>> opened;
     int firstIndex = -1;
 
     for (const auto& file : files)
@@ -177,6 +180,7 @@ void MainComponent::openFiles (const juce::Array<juce::File>& files)
         auto existing = std::find_if (docs.begin(), docs.end(), [&] (const auto& d) { return d->file == file; });
         if (existing != docs.end())
         {
+            opened.push_back (*existing);
             if (firstIndex < 0)
                 firstIndex = (int) std::distance (docs.begin(), existing);
             continue;
@@ -184,6 +188,7 @@ void MainComponent::openFiles (const juce::Array<juce::File>& files)
 
         auto doc = std::make_shared<AudioDocument> (file);
         docs.push_back (doc);
+        opened.push_back (doc);
         if (firstIndex < 0)
             firstIndex = (int) docs.size() - 1;
 
@@ -207,8 +212,9 @@ void MainComponent::openFiles (const juce::Array<juce::File>& files)
         appProperties.getUserSettings()->setValue ("lastFolder", files.getFirst().getParentDirectory().getFullPathName());
 
     fileList.refresh();
-    if (firstIndex >= 0)
+    if (firstIndex >= 0 && activate)
         setActive (firstIndex);
+    return opened;
 }
 
 void MainComponent::onLoadFinished (const std::shared_ptr<AudioDocument>& doc, LoadResult result)
@@ -230,10 +236,13 @@ void MainComponent::onLoadFinished (const std::shared_ptr<AudioDocument>& doc, L
 
     if (activeDoc() == doc.get())
     {
-        engine.setSource (doc->data);
+        if (! multitrack) // the mix is playing
+            engine.setSource (doc->data);
         waveform.documentChanged();
         updateLoopRegion();
     }
+
+    addPendingClips (doc); // dropped onto the multitrack view while loading
 
     fileList.refresh();
     commands.commandStatusChanged();
@@ -318,6 +327,9 @@ void MainComponent::showLoudnessStatistics()
 
 void MainComponent::setActive (int index)
 {
+    if (multitrack)
+        setMultitrackMode (false); // picking a file shows it
+
     if (engine.isPlaying())
         stopPlayback();
 
@@ -379,6 +391,12 @@ void MainComponent::togglePlay()
 
 void MainComponent::startPlayback()
 {
+    if (multitrack)
+    {
+        startMultitrackPlayback();
+        return;
+    }
+
     auto* doc = activeDoc();
     if (doc == nullptr || ! doc->isReady())
         return;
@@ -408,12 +426,25 @@ void MainComponent::stopPlayback()
 {
     engine.stop();
     waveform.setPlayhead (-1);
+    multitrackView.setPlayhead (-1.0);
     updateStatus();
     updateLcd();
 }
 
 void MainComponent::pausePlayback()
 {
+    if (multitrack)
+    {
+        if (! engine.isPlaying())
+            return;
+        const auto seconds = (double) engine.getPosition() / sessionRate();
+        stopPlayback();
+        multitrackView.setCursor (juce::jmin (seconds, session.lengthSeconds()));
+        multitrackView.ensureVisible (multitrackView.getCursor());
+        updateLcd();
+        return;
+    }
+
     auto* doc = activeDoc();
     if (doc == nullptr || ! engine.isPlaying())
         return;
@@ -430,6 +461,14 @@ void MainComponent::pausePlayback()
 
 void MainComponent::cursorToPlayhead()
 {
+    if (multitrack)
+    {
+        if (engine.isPlaying())
+            multitrackView.setCursor ((double) engine.getPosition() / sessionRate());
+        updateLcd();
+        return;
+    }
+
     if (engine.isPlaying())
         if (auto* doc = activeDoc())
         {
@@ -441,6 +480,24 @@ void MainComponent::cursorToPlayhead()
 
 void MainComponent::jumpBy (double seconds)
 {
+    if (multitrack)
+    {
+        const auto from = engine.isPlaying() ? (double) engine.getPosition() / sessionRate() : multitrackView.getCursor();
+        if (engine.isPlaying())
+        {
+            const auto target = juce::jlimit (0.0, session.lengthSeconds(), from + seconds);
+            engine.play ((juce::int64) (target * sessionRate()), playEnd);
+            multitrackView.setPlayhead (target);
+            multitrackView.ensureVisible (target);
+        }
+        else
+        {
+            multitrackGoTo (from + seconds);
+        }
+        updateLcd();
+        return;
+    }
+
     auto* doc = activeDoc();
     if (doc == nullptr || ! doc->isReady())
         return;
@@ -501,6 +558,12 @@ void MainComponent::selectAll()
 
 void MainComponent::selectNone()
 {
+    if (multitrack)
+    {
+        multitrackView.selectClip ({});
+        return;
+    }
+
     if (auto* doc = activeDoc(); doc != nullptr && doc->processing.isNotEmpty())
     {
         doc->cancelProcessing = true; // Esc cancels a running effect
@@ -519,6 +582,12 @@ void MainComponent::selectNone()
 
 void MainComponent::updateLoopRegion()
 {
+    if (multitrack)
+    {
+        engine.setLoop (loopOn, 0, session.lengthInSamples());
+        return;
+    }
+
     auto* doc = activeDoc();
     if (doc == nullptr || ! doc->isReady())
     {
@@ -544,7 +613,9 @@ void MainComponent::timerCallback()
         stopPlayback();
 
     const bool playing = engine.isPlaying();
-    if (playing)
+    if (playing && multitrack)
+        multitrackView.setPlayhead ((double) engine.getPosition() / sessionRate());
+    else if (playing)
         waveform.setPlayhead (engine.getPosition() + (previewing ? previewOffset : 0));
 
     float peak[2], rms[2];
@@ -573,6 +644,12 @@ void MainComponent::timerCallback()
 
 void MainComponent::updateLcd()
 {
+    if (multitrack)
+    {
+        updateMultitrackLcd();
+        return;
+    }
+
     auto* doc = activeDoc();
     if (doc == nullptr || ! doc->isReady())
     {
@@ -600,6 +677,14 @@ void MainComponent::updateStatus()
 {
     juce::StringArray sections;
     auto* doc = activeDoc();
+
+    if (multitrack)
+    {
+        updateMultitrackStatus (sections);
+        sections.add ("Output: " + engine.getOutputDeviceName());
+        statusBar.setSections (sections);
+        return;
+    }
 
     if (doc == nullptr)
         sections.add ("Ready");
@@ -767,6 +852,9 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             menu.addCommandItem (&commands, CommandIDs::fileSave);
             menu.addCommandItem (&commands, CommandIDs::fileSaveAs);
             menu.addSeparator();
+            menu.addCommandItem (&commands, CommandIDs::multitrackSend);
+            menu.addCommandItem (&commands, CommandIDs::fileExportMixdown);
+            menu.addSeparator();
             menu.addCommandItem (&commands, CommandIDs::filePrevious);
             menu.addCommandItem (&commands, CommandIDs::fileNext);
             menu.addSeparator();
@@ -797,6 +885,8 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             menu.addSeparator();
             menu.addCommandItem (&commands, CommandIDs::viewWaveform);
             menu.addCommandItem (&commands, CommandIDs::viewSpectrogram);
+            menu.addCommandItem (&commands, CommandIDs::viewMultitrack);
+            menu.addSeparator();
             menu.addCommandItem (&commands, CommandIDs::viewDarkTheme);
             break;
 
@@ -861,7 +951,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                   CommandIDs::transportPause, CommandIDs::transportCursorToPlayhead,
                   CommandIDs::editSelectAll, CommandIDs::editSelectNone, CommandIDs::editSettings,
                   CommandIDs::viewZoomIn, CommandIDs::viewZoomOut, CommandIDs::viewZoomFit, CommandIDs::viewSpectrogram,
-                  CommandIDs::viewDarkTheme,
+                  CommandIDs::viewDarkTheme, CommandIDs::viewMultitrack, CommandIDs::multitrackSend, CommandIDs::fileExportMixdown,
                   CommandIDs::transportPlayStop, CommandIDs::transportStop,
                   CommandIDs::transportRewind, CommandIDs::transportFastForward,
                   CommandIDs::transportGoToStart, CommandIDs::transportGoToEnd, CommandIDs::transportLoop,
@@ -875,7 +965,8 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
 void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info)
 {
     const auto ctrl = juce::ModifierKeys::commandModifier;
-    const bool ready = hasReadyDoc();
+    const bool ready = hasReadyDoc() && ! multitrack;                       // file commands
+    const bool transport = multitrack ? session.hasClips() : hasReadyDoc(); // play, jump, zoom...
 
     switch (id)
     {
@@ -887,7 +978,7 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case CommandIDs::fileClose:
             info.setInfo ("Close", "Close the current file", "File", 0);
             info.addDefaultKeypress ('w', ctrl);
-            info.setActive (activeDoc() != nullptr);
+            info.setActive (activeDoc() != nullptr && ! multitrack);
             break;
 
         case CommandIDs::fileSave:
@@ -904,6 +995,14 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
 
         case CommandIDs::editUndo:
         {
+            if (multitrack)
+            {
+                const auto name = sessionUndo.empty() ? juce::String() : sessionUndo.back().name;
+                info.setInfo (name.isNotEmpty() ? "Undo " + name : juce::String ("Undo"), "Undo the last change", "Edit", 0);
+                info.addDefaultKeypress ('z', ctrl);
+                info.setActive (! sessionUndo.empty());
+                break;
+            }
             const auto name = ready ? activeDoc()->history.undoName() : juce::String();
             info.setInfo (name.isNotEmpty() ? "Undo " + name : juce::String ("Undo"), "Undo the last edit", "Edit", 0);
             info.addDefaultKeypress ('z', ctrl);
@@ -913,6 +1012,15 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
 
         case CommandIDs::editRedo:
         {
+            if (multitrack)
+            {
+                const auto name = sessionRedo.empty() ? juce::String() : sessionRedo.back().name;
+                info.setInfo (name.isNotEmpty() ? "Redo " + name : juce::String ("Redo"), "Redo the last undone change", "Edit", 0);
+                info.addDefaultKeypress ('y', ctrl);
+                info.addDefaultKeypress ('z', ctrl | juce::ModifierKeys::shiftModifier);
+                info.setActive (! sessionRedo.empty());
+                break;
+            }
             const auto name = ready ? activeDoc()->history.redoName() : juce::String();
             info.setInfo (name.isNotEmpty() ? "Redo " + name : juce::String ("Redo"), "Redo the last undone edit", "Edit", 0);
             info.addDefaultKeypress ('y', ctrl);
@@ -940,10 +1048,10 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             break;
 
         case CommandIDs::editDelete:
-            info.setInfo ("Delete", "Delete the selection", "Edit", 0);
+            info.setInfo ("Delete", "Delete the selection (or the selected clip)", "Edit", 0);
             info.addDefaultKeypress (juce::KeyPress::deleteKey, 0);
             info.addDefaultKeypress (juce::KeyPress::backspaceKey, 0);
-            info.setActive (canEdit() && activeDoc()->hasSelection());
+            info.setActive (multitrack ? multitrackView.hasSelectedClip() : (canEdit() && activeDoc()->hasSelection()));
             break;
 
         case CommandIDs::editTrim:
@@ -961,7 +1069,7 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case CommandIDs::editSelectNone:
             info.setInfo ("Select None", "Clear the selection", "Edit", 0);
             info.addDefaultKeypress (juce::KeyPress::escapeKey, 0);
-            info.setActive (ready);
+            info.setActive (ready || multitrack);
             break;
 
         case CommandIDs::editSettings:
@@ -973,26 +1081,26 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setInfo ("Zoom In", "Zoom in", "View", 0);
             info.addDefaultKeypress ('=', ctrl);
             info.addDefaultKeypress (juce::KeyPress::numberPadAdd, ctrl);
-            info.setActive (ready);
+            info.setActive (multitrack || transport);
             break;
 
         case CommandIDs::viewZoomOut:
             info.setInfo ("Zoom Out", "Zoom out", "View", 0);
             info.addDefaultKeypress ('-', ctrl);
             info.addDefaultKeypress (juce::KeyPress::numberPadSubtract, ctrl);
-            info.setActive (ready);
+            info.setActive (multitrack || transport);
             break;
 
         case CommandIDs::viewZoomFit:
             info.setInfo ("Zoom to Fit", "Show the whole file", "View", 0);
             info.addDefaultKeypress ('0', ctrl);
-            info.setActive (ready);
+            info.setActive (multitrack || transport);
             break;
 
         case CommandIDs::viewWaveform:
             info.setInfo ("Waveform", "Show the waveform", "View", 0);
             info.addDefaultKeypress ('1', ctrl);
-            info.setTicked (! waveform.isSpectrogram());
+            info.setTicked (! multitrack && ! waveform.isSpectrogram());
             break;
 
         case CommandIDs::viewZoomSelection:
@@ -1004,13 +1112,13 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case CommandIDs::viewPageBack:
             info.setInfo ("Scroll Back", "Scroll back one screen", "View", 0);
             info.addDefaultKeypress (juce::KeyPress::pageUpKey, 0);
-            info.setActive (ready);
+            info.setActive (multitrack || transport);
             break;
 
         case CommandIDs::viewPageForward:
             info.setInfo ("Scroll Forward", "Scroll forward one screen", "View", 0);
             info.addDefaultKeypress (juce::KeyPress::pageDownKey, 0);
-            info.setActive (ready);
+            info.setActive (multitrack || transport);
             break;
 
         case CommandIDs::fileNext:
@@ -1028,19 +1136,37 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case CommandIDs::transportPause:
             info.setInfo ("Pause", "Stop playback and leave the cursor where it stopped", "Controls", 0);
             info.addDefaultKeypress ('p', 0);
-            info.setActive (ready);
+            info.setActive (transport);
             break;
 
         case CommandIDs::transportCursorToPlayhead:
             info.setInfo ("Cursor to Playhead", "Move the cursor to the playhead", "Controls", 0);
             info.addDefaultKeypress ('/', 0);
-            info.setActive (ready);
+            info.setActive (transport);
             break;
 
         case CommandIDs::viewSpectrogram:
             info.setInfo ("Spectrogram", "Show the spectrogram instead of the waveform", "View", 0);
             info.addDefaultKeypress ('2', ctrl);
-            info.setTicked (waveform.isSpectrogram());
+            info.setTicked (! multitrack && waveform.isSpectrogram());
+            break;
+
+        case CommandIDs::viewMultitrack:
+            info.setInfo ("Multitrack", "Mix several files on tracks", "View", 0);
+            info.addDefaultKeypress ('3', ctrl);
+            info.setTicked (multitrack);
+            break;
+
+        case CommandIDs::multitrackSend:
+            info.setInfo ("Send to Multitrack", "Add the file (or the selection) to the multitrack session as a new track", "File", 0);
+            info.addDefaultKeypress ('m', ctrl | juce::ModifierKeys::shiftModifier);
+            info.setActive (ready);
+            break;
+
+        case CommandIDs::fileExportMixdown:
+            info.setInfo ("Export Mixdown", "Mix the multitrack session into a new file", "File", 0);
+            info.addDefaultKeypress ('e', ctrl | juce::ModifierKeys::shiftModifier);
+            info.setActive (session.hasClips());
             break;
 
         case CommandIDs::viewDarkTheme:
@@ -1051,36 +1177,36 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case CommandIDs::transportPlayStop:
             info.setInfo ("Play / Stop", "Start or stop playback", "Controls", 0);
             info.addDefaultKeypress (juce::KeyPress::spaceKey, 0);
-            info.setActive (ready);
+            info.setActive (transport);
             break;
 
         case CommandIDs::transportStop:
             info.setInfo ("Stop", "Stop playback", "Controls", 0);
-            info.setActive (ready);
+            info.setActive (transport);
             break;
 
         case CommandIDs::transportRewind:
             info.setInfo ("Rewind", "Jump back 5 seconds", "Controls", 0);
             info.addDefaultKeypress (juce::KeyPress::leftKey, ctrl);
-            info.setActive (ready);
+            info.setActive (transport);
             break;
 
         case CommandIDs::transportFastForward:
             info.setInfo ("Fast Forward", "Jump ahead 5 seconds", "Controls", 0);
             info.addDefaultKeypress (juce::KeyPress::rightKey, ctrl);
-            info.setActive (ready);
+            info.setActive (transport);
             break;
 
         case CommandIDs::transportGoToStart:
             info.setInfo ("Go to Start", "Move to the start of the file", "Controls", 0);
             info.addDefaultKeypress (juce::KeyPress::homeKey, 0);
-            info.setActive (ready);
+            info.setActive (transport);
             break;
 
         case CommandIDs::transportGoToEnd:
             info.setInfo ("Go to End", "Move to the end of the file", "Controls", 0);
             info.addDefaultKeypress (juce::KeyPress::endKey, 0);
-            info.setActive (ready);
+            info.setActive (transport);
             break;
 
         case CommandIDs::transportLoop:
@@ -1126,34 +1252,44 @@ bool MainComponent::perform (const InvocationInfo& invocation)
         case CommandIDs::fileClose:             closeActive(); return true;
         case CommandIDs::fileSave:              save (activeDocPtr()); return true;
         case CommandIDs::fileSaveAs:            saveAs (activeDocPtr()); return true;
-        case CommandIDs::editUndo:              undo(); return true;
-        case CommandIDs::editRedo:              redo(); return true;
+        case CommandIDs::editUndo:              if (multitrack) undoSession(); else undo(); return true;
+        case CommandIDs::editRedo:              if (multitrack) redoSession(); else redo(); return true;
         case CommandIDs::editCut:               cutSelection(); return true;
         case CommandIDs::editCopy:              copySelection(); return true;
         case CommandIDs::editPaste:             paste(); return true;
-        case CommandIDs::editDelete:            deleteSelection(); return true;
+        case CommandIDs::editDelete:            if (multitrack) deleteSelectedClip(); else deleteSelection(); return true;
         case CommandIDs::editTrim:              trimToSelection(); return true;
         case CommandIDs::editSelectAll:         selectAll(); return true;
         case CommandIDs::editSelectNone:        selectNone(); return true;
         case CommandIDs::editSettings:          showSettings(); return true;
-        case CommandIDs::viewZoomIn:            waveform.zoomIn(); return true;
-        case CommandIDs::viewZoomOut:           waveform.zoomOut(); return true;
-        case CommandIDs::viewZoomFit:           waveform.zoomToFit(); return true;
+        case CommandIDs::viewZoomIn:            if (multitrack) multitrackView.zoomIn(); else waveform.zoomIn(); return true;
+        case CommandIDs::viewZoomOut:           if (multitrack) multitrackView.zoomOut(); else waveform.zoomOut(); return true;
+        case CommandIDs::viewZoomFit:           if (multitrack) multitrackView.zoomToFit(); else waveform.zoomToFit(); return true;
 
         case CommandIDs::viewWaveform:
+            setMultitrackMode (false);
             if (waveform.isSpectrogram())
                 commands.invokeDirectly (CommandIDs::viewSpectrogram, false);
             return true;
 
         case CommandIDs::viewZoomSelection:     waveform.zoomToSelection(); return true;
-        case CommandIDs::viewPageBack:          waveform.scrollByPages (-1.0); return true;
-        case CommandIDs::viewPageForward:       waveform.scrollByPages (1.0); return true;
+        case CommandIDs::viewPageBack:          if (multitrack) multitrackView.scrollByPages (-1.0); else waveform.scrollByPages (-1.0); return true;
+        case CommandIDs::viewPageForward:       if (multitrack) multitrackView.scrollByPages (1.0); else waveform.scrollByPages (1.0); return true;
+        case CommandIDs::viewMultitrack:        setMultitrackMode (! multitrack); return true;
+        case CommandIDs::multitrackSend:        sendToMultitrack(); return true;
+        case CommandIDs::fileExportMixdown:     exportMixdown(); return true;
         case CommandIDs::fileNext:              if (docs.size() > 1) setActive ((active + 1) % (int) docs.size()); return true;
         case CommandIDs::filePrevious:          if (docs.size() > 1) setActive ((active + (int) docs.size() - 1) % (int) docs.size()); return true;
         case CommandIDs::transportPause:        pausePlayback(); return true;
         case CommandIDs::transportCursorToPlayhead: cursorToPlayhead(); return true;
 
         case CommandIDs::viewSpectrogram:
+            if (multitrack)
+            {
+                setMultitrackMode (false);
+                if (waveform.isSpectrogram())
+                    return true;
+            }
             waveform.setSpectrogram (! waveform.isSpectrogram());
             appProperties.getUserSettings()->setValue ("spectrogram", waveform.isSpectrogram());
             commands.commandStatusChanged();
@@ -1165,10 +1301,12 @@ bool MainComponent::perform (const InvocationInfo& invocation)
         case CommandIDs::transportStop:         stopPlayback(); return true;
         case CommandIDs::transportRewind:       jumpBy (-jumpSeconds); return true;
         case CommandIDs::transportFastForward:  jumpBy (jumpSeconds); return true;
-        case CommandIDs::transportGoToStart:    goTo (0); return true;
+        case CommandIDs::transportGoToStart:    if (multitrack) multitrackGoTo (0.0); else goTo (0); return true;
 
         case CommandIDs::transportGoToEnd:
-            if (auto* d = activeDoc())
+            if (multitrack)
+                multitrackGoTo (session.lengthSeconds());
+            else if (auto* d = activeDoc())
                 goTo (d->getNumSamples());
             return true;
 

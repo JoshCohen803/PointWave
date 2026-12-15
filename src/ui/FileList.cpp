@@ -29,6 +29,7 @@ FileList::FileList (const std::vector<std::shared_ptr<AudioDocument>>& documents
 {
     list.setModel (this);
     list.setRowHeight (40);
+    list.setRowSelectedOnMouseDown (false); // so a row can be dragged to the multitrack view without switching to it
     list.setOutlineThickness (0);
     list.setWantsKeyboardFocus (false);
     list.setMouseClickGrabsKeyboardFocus (false);
@@ -133,6 +134,13 @@ void FileList::paintListBoxItem (int row, juce::Graphics& g, int width, int heig
 
     g.setColour (theme::border.withAlpha (0.5f));
     g.drawHorizontalLine (height - 1, 0.0f, (float) width);
+}
+
+juce::var FileList::getDragSourceDescription (const juce::SparseSet<int>& rows)
+{
+    if (rows.size() != 1 || ! juce::isPositiveAndBelow (rows[0], (int) docs.size()) || ! docs[(size_t) rows[0]]->isReady())
+        return {};
+    return "pointwave-doc:" + juce::String (rows[0]);
 }
 
 void FileList::selectedRowsChanged (int lastRowSelected)

@@ -1,0 +1,135 @@
+#pragma once
+
+#include "multitrack/Session.h"
+#include "ui/IconButton.h"
+#include "ui/Theme.h"
+
+namespace pointwave
+{
+// Multitrack mode: a header per track (name, mute, solo, volume, pan) beside its lane of
+// clips, a time ruler and scrollbars. Clips are moved by dragging (snapping to other clip
+// edges and the cursor; hold Alt to move freely) and can be dragged onto other tracks.
+// Files are added by dropping them from Opened Files or from Explorer.
+//
+// The view edits the session it is given directly. Before each change it calls
+// onBeginEdit (so the owner can store an undo step) and afterwards onEdited.
+class MultitrackView final : public juce::Component,
+                             public juce::DragAndDropTarget,
+                             public juce::FileDragAndDropTarget,
+                             private juce::ScrollBar::Listener
+{
+public:
+    explicit MultitrackView (Session& sessionToEdit);
+    ~MultitrackView() override;
+
+    // Call after the session was changed from outside (undo, a clip added...).
+    void sessionChanged();
+
+    void setPlayhead (double seconds); // < 0 hides it; follows it by paging while playing
+    double getCursor() const noexcept { return cursor; }
+    void setCursor (double seconds);
+    void ensureVisible (double seconds);
+
+    void zoomIn();
+    void zoomOut();
+    void zoomToFit();
+    void scrollByPages (double pages);
+
+    struct ClipRef
+    {
+        int track = -1, clip = -1;
+        bool operator== (const ClipRef&) const = default;
+    };
+    ClipRef getSelectedClip() const noexcept { return selected; }
+    bool hasSelectedClip() const noexcept;
+    void selectClip (ClipRef ref);
+    int getSelectedTrack() const noexcept { return selectedTrack; }
+
+    std::function<void (double seconds)> onCursorSet;
+    std::function<void (const juce::String& actionName)> onBeginEdit;
+    std::function<void()> onEdited;
+    std::function<void()> onSelectionChanged;
+    std::function<void (int docIndex, int track, double start)> onDocDropped;          // track -1: new track
+    std::function<void (const juce::StringArray& files, int track, double start)> onFilesDropped;
+    std::function<bool (const juce::StringArray& files)> canOpenFiles;
+
+    static juce::String docDragPrefix() { return "pointwave-doc:"; }
+
+    void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+
+    // DragAndDropTarget (files dragged from Opened Files)
+    bool isInterestedInDragSource (const SourceDetails&) override;
+    void itemDragMove (const SourceDetails&) override;
+    void itemDragExit (const SourceDetails&) override;
+    void itemDropped (const SourceDetails&) override;
+
+    // FileDragAndDropTarget (files from Explorer)
+    bool isInterestedInFileDrag (const juce::StringArray& files) override;
+    void fileDragMove (const juce::StringArray&, int x, int y) override;
+    void fileDragExit (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray& files, int x, int y) override;
+
+    static constexpr int headerWidth = 230, trackHeight = 96, addRowHeight = 34;
+
+private:
+    class TrackHeader;
+    friend class TrackHeader;
+
+    void scrollBarMoved (juce::ScrollBar*, double newRangeStart) override;
+
+    void removeTrack (int index);
+    void rebuildHeaders();
+    void layoutHeaders();
+    void updateScrollBars();
+    void clampView();
+
+    juce::Rectangle<int> laneBounds (int track) const;   // in view coordinates; may be off-screen
+    int trackAtY (int y) const;                          // -1 above the first, tracks.size() below the last
+    double secondsForX (float x) const;
+    float xForSeconds (double seconds) const;
+    double fitSecondsPerPixel() const;
+    ClipRef clipAt (juce::Point<int>) const;
+    double snap (double start, double length, ClipRef moving) const;
+
+    void beginEdit (const juce::String& name) { if (onBeginEdit) onBeginEdit (name); }
+    void edited()                             { if (onEdited) onEdited(); }
+
+    void paintClip (juce::Graphics&, const Track&, const Clip&, juce::Rectangle<int> lane, bool isSelected);
+    void paintRuler (juce::Graphics&);
+    void paintEmpty (juce::Graphics&);
+
+    Session& session;
+    std::vector<std::unique_ptr<TrackHeader>> headers;
+    juce::Component headerHolder;
+    juce::TextButton addTrack { "+ Add Track" };
+
+    juce::Rectangle<int> lanesArea, rulerArea, headerArea;
+    juce::ScrollBar hScroll { false }, vScroll { true };
+
+    double viewStart = 0.0;        // seconds at the left edge of the lanes
+    double secondsPerPixel = 0.05;
+    bool fit = true;
+    int scrollY = 0;               // pixels the tracks are scrolled up by
+
+    double cursor = 0.0, playhead = -1.0;
+    ClipRef selected;
+    int selectedTrack = -1;
+
+    // Clip dragging
+    bool draggingClip = false, dragStarted = false;
+    double grabOffset = 0.0;       // seconds from the clip start to where it was grabbed
+
+    // Drop indicator
+    int dropTrack = -2;
+    double dropTime = 0.0;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MultitrackView)
+};
+} // namespace pointwave

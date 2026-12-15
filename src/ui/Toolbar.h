@@ -19,8 +19,8 @@ public:
         waveformMode.setToggleState (true, juce::dontSendNotification);
         waveformMode.setConnectedEdges (juce::Button::ConnectedOnRight);
         multitrackMode.setConnectedEdges (juce::Button::ConnectedOnLeft);
-        multitrackMode.setEnabled (false);
-        multitrackMode.setTooltip ("Multitrack mode is coming in a later version");
+        waveformMode.setTooltip ("Edit one file (Ctrl+1)");
+        multitrackMode.setTooltip ("Mix files on tracks (Ctrl+3)");
         for (auto* b : { &waveformMode, &multitrackMode })
         {
             b->setWantsKeyboardFocus (false);

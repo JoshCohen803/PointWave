@@ -2,6 +2,7 @@
 
 #include "audio/AudioData.h"
 #include "analysis/Loudness.h"
+#include "multitrack/Session.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -28,9 +29,15 @@ public:
     // Message thread only. Stops playback.
     void setSource (std::shared_ptr<const AudioData> newSource);
 
+    // Multitrack: while a mix is set it plays instead of the source, and positions are in
+    // session samples. Replacing the mix (a fader moved, a clip dragged) keeps playing. Message thread.
+    void setMix (std::shared_ptr<const MixSnapshot> newMix);
+    bool hasMix() const noexcept                  { return currentMix != nullptr; }
+
     // Starts (or, while playing, jumps) playback at 'from', stopping at 'endAt'.
     void play (juce::int64 from, juce::int64 endAt);
     void stop();
+    void setPlayEnd (juce::int64 endAt) noexcept  { endPos.store (endAt); }
     void setLoop (bool enabled, juce::int64 start, juce::int64 end);
 
     bool isPlaying() const noexcept               { return playing.load(); }
@@ -61,6 +68,7 @@ public:
 
 private:
     void timerCallback() override;
+    void retire (std::shared_ptr<const void> old);
 
     juce::AudioDeviceManager deviceManager;
 
@@ -68,7 +76,7 @@ private:
     std::shared_ptr<const AudioData> current;
     struct Retired
     {
-        std::shared_ptr<const AudioData> data;
+        std::shared_ptr<const void> data;
         juce::uint64 safeAfterCallback;
     };
     std::vector<Retired> retired;
@@ -81,6 +89,9 @@ private:
 
     // Shared with the audio thread.
     std::atomic<const AudioData*> source { nullptr };
+    std::shared_ptr<const MixSnapshot> currentMix;     // message thread
+    std::atomic<const MixSnapshot*> mix { nullptr };
+    juce::AudioBuffer<float> mixScratch { 2, 4096 };  // audio thread only
     std::atomic<bool> playing { false }, reachedEnd { false }, loopEnabled { false }, deviceRunning { false };
     std::atomic<juce::int64> seekRequest { -1 }, endPos { 0 }, loopStart { 0 }, loopEnd { 0 };
     std::atomic<double> reportedPos { 0.0 }, deviceRate { 44100.0 };

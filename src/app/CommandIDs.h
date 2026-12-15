@@ -16,6 +16,7 @@ enum CommandIDs : int
     viewZoomIn,
     viewZoomOut,
     viewZoomFit,
+    viewSpectrogram,
 
     transportPlayStop,
     transportStop,

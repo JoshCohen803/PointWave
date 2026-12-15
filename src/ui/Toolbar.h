@@ -40,6 +40,7 @@ public:
     IconButton zoomIn      { "Zoom in (Ctrl+=)", Icon::zoomIn };
     IconButton zoomOut     { "Zoom out (Ctrl+-)", Icon::zoomOut };
     IconButton zoomFit     { "Zoom to fit (Ctrl+0)", Icon::zoomFit };
+    IconButton spectrogram { "Spectrogram (Ctrl+Shift+P)", Icon::spectrogram };
     IconButton settings    { "Settings", Icon::settings };
 
     LcdDisplay lcd;
@@ -79,6 +80,8 @@ public:
         for (auto* b : { &zoomIn, &zoomOut, &zoomFit })
             place (*b);
         gap();
+        place (spectrogram);
+        gap();
 
         lcd.setBounds (r.removeFromLeft (juce::jmin (480, r.getWidth() - 260)));
 
@@ -93,7 +96,7 @@ private:
     std::vector<juce::Button*> allButtons()
     {
         return { &open, &toStart, &rewind, &play, &stop, &fastForward, &toEnd, &loop,
-                 &zoomIn, &zoomOut, &zoomFit, &settings };
+                 &zoomIn, &zoomOut, &zoomFit, &spectrogram, &settings };
     }
 
     juce::Array<int> separators;

@@ -253,9 +253,121 @@ void WaveformView::paint (juce::Graphics& g)
 
     paintOverview (g);
     for (int ch = 0; ch < doc->data->numChannels; ++ch)
-        paintLane (g, ch, laneBounds (ch));
-    paintDbScale (g, dbArea);
+    {
+        if (spectrogram)
+            paintSpectrogramLane (g, ch, laneBounds (ch));
+        else
+            paintLane (g, ch, laneBounds (ch));
+    }
+
+    if (spectrogram)
+        paintFrequencyScale (g, dbArea);
+    else
+        paintDbScale (g, dbArea);
     paintRuler (g);
+}
+
+// --- Spectrogram ---------------------------------------------------------------------
+
+void WaveformView::setSpectrogram (bool shouldShow)
+{
+    if (spectrogram == shouldShow)
+        return;
+
+    spectrogram = shouldShow;
+    if (spectrogram && spectro == nullptr)
+    {
+        spectro = std::make_unique<SpectrogramRenderer>();
+        spectro->onRendered = [this] (SpectrogramRenderer::Result result)
+        {
+            spectroResult = std::move (result);
+            repaint (wavesArea);
+        };
+    }
+    repaint();
+}
+
+void WaveformView::paintSpectrogramLane (juce::Graphics& g, int channel, juce::Rectangle<int> lane)
+{
+    const juce::Graphics::ScopedSaveState state (g);
+    g.reduceClipRegion (lane);
+
+    // Ask for a render of exactly what is on screen (the renderer drops stale requests).
+    const SpectrogramRenderer::View current { doc->data, doc->viewStart, doc->samplesPerPixel,
+                                              wavesArea.getWidth(), lane.getHeight() };
+    if (! (current == spectroRequested))
+    {
+        spectroRequested = current;
+        spectro->request (current);
+    }
+
+    g.setColour (juce::Colours::black);
+    g.fillRect (lane);
+
+    // Draw the latest render, stretched to fit while a fresh one is being made.
+    const auto& shown = spectroResult.view;
+    if (shown.data == doc->data && juce::isPositiveAndBelow (channel, (int) spectroResult.channels.size()))
+    {
+        const auto x = xForSample (shown.viewStart);
+        const auto w = (float) (shown.width * shown.samplesPerPixel / doc->samplesPerPixel);
+        g.drawImage (spectroResult.channels[(size_t) channel],
+                     juce::Rectangle<float> (x, (float) lane.getY(), w, (float) lane.getHeight()),
+                     juce::RectanglePlacement::stretchToFit);
+    }
+
+    if (doc->hasSelection())
+    {
+        const auto x1 = xForSample ((double) doc->selStart), x2 = xForSample ((double) doc->selEnd);
+        g.setColour (juce::Colours::white.withAlpha (0.18f));
+        g.fillRect (juce::Rectangle<float> (x1, (float) lane.getY(), juce::jmax (1.0f, x2 - x1), (float) lane.getHeight()));
+        g.setColour (juce::Colours::white.withAlpha (0.6f));
+        g.drawVerticalLine (juce::roundToInt (x1), (float) lane.getY(), (float) lane.getBottom());
+        g.drawVerticalLine (juce::roundToInt (x2), (float) lane.getY(), (float) lane.getBottom());
+    }
+
+    paintLaneOverlays (g, channel, lane);
+}
+
+void WaveformView::paintFrequencyScale (juce::Graphics& g, juce::Rectangle<int> area)
+{
+    g.setColour (theme::panelBg);
+    g.fillRect (area);
+    g.setColour (theme::border);
+    g.drawVerticalLine (area.getX(), (float) area.getY(), (float) area.getBottom());
+    g.setFont (theme::uiFont (10.0f));
+
+    const auto sr = doc->getSampleRate();
+    static constexpr double marks[] = { 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000 };
+
+    for (int ch = 0; ch < doc->data->numChannels; ++ch)
+    {
+        const auto lane = laneBounds (ch);
+        float lastY = 1.0e9f;
+
+        for (auto f : marks)
+        {
+            if (f >= sr * 0.5)
+                break;
+
+            const auto y = (float) lane.getY() + SpectrogramRenderer::yForFrequency (f, sr, (float) lane.getHeight());
+            if (lastY - y < 12.0f)
+                continue;
+            lastY = y;
+
+            g.setColour (theme::textDim);
+            g.drawHorizontalLine (juce::roundToInt (y), (float) area.getX(), (float) area.getX() + 4.0f);
+            g.setColour (theme::text);
+            const auto text = f >= 1000 ? juce::String ((int) (f / 1000)) + "k" : juce::String ((int) f);
+            const auto textY = juce::jlimit (lane.getY(), lane.getBottom() - 12, juce::roundToInt (y) - 6);
+            g.drawText (text, area.getX() + 6, textY, area.getWidth() - 8, 12, juce::Justification::centredLeft);
+        }
+
+        if (ch > 0)
+        {
+            g.setColour (theme::border);
+            g.drawHorizontalLine (lane.getY() - 1, (float) area.getX(), (float) area.getRight());
+        }
+    }
 }
 
 void WaveformView::paintEmpty (juce::Graphics& g)
@@ -404,6 +516,11 @@ void WaveformView::paintLane (juce::Graphics& g, int channel, juce::Rectangle<in
                 g.fillEllipse (xForSample ((double) s) - 2.0f, cy - samples[s] * half - 2.0f, 4.0f, 4.0f);
     }
 
+    paintLaneOverlays (g, channel, lane);
+}
+
+void WaveformView::paintLaneOverlays (juce::Graphics& g, int channel, juce::Rectangle<int> lane)
+{
     // Channel label
     auto label = juce::Rectangle<int> (lane.getX() + 4, lane.getY() + 4, 24, 15);
     g.setColour (juce::Colours::black.withAlpha (0.35f));

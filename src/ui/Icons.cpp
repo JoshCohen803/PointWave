@@ -110,6 +110,22 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> area, juce::
             break;
         }
 
+        case Icon::spectrogram:
+        {
+            // A little grid of cells, brighter towards the bottom.
+            auto box = r.reduced (s * 0.08f);
+            const int rows = 4, cols = 5;
+            const auto cw = box.getWidth() / (float) cols, chh = box.getHeight() / (float) rows;
+            for (int row = 0; row < rows; ++row)
+                for (int col = 0; col < cols; ++col)
+                {
+                    const float alpha = 0.25f + 0.75f * (float) ((row + col * 3) % 5 + row) / 8.0f;
+                    g.setColour (colour.withMultipliedAlpha (juce::jmin (1.0f, alpha)));
+                    g.fillRect (box.getX() + (float) col * cw + 0.5f, box.getY() + (float) row * chh + 0.5f, cw - 1.0f, chh - 1.0f);
+                }
+            break;
+        }
+
         case Icon::settings:
         {
             const auto c = r.getCentre();

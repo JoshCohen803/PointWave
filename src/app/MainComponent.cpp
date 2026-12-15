@@ -63,6 +63,7 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
     bind (toolbar.zoomIn, CommandIDs::viewZoomIn);
     bind (toolbar.zoomOut, CommandIDs::viewZoomOut);
     bind (toolbar.zoomFit, CommandIDs::viewZoomFit);
+    bind (toolbar.spectrogram, CommandIDs::viewSpectrogram);
     bind (toolbar.settings, CommandIDs::editSettings);
 
     fileList.onSelect = [this] (int index) { setActive (index); };
@@ -80,6 +81,8 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
         updateLcd();
     };
     waveform.onSelectionChanged = [this] { updateLoopRegion(); updateLcd(); updateStatus(); };
+
+    waveform.setSpectrogram (appProperties.getUserSettings()->getBoolValue ("spectrogram", false));
 
     addChildComponent (updateBar);
     updateBar.onDismiss = [this]
@@ -509,6 +512,7 @@ void MainComponent::timerCallback()
 
     toolbar.play.setToggleState (playing, juce::dontSendNotification);
     toolbar.loop.setToggleState (loopOn, juce::dontSendNotification);
+    toolbar.spectrogram.setToggleState (waveform.isSpectrogram(), juce::dontSendNotification);
 
     // Download progress, and installing once playback stops.
     const auto updateState = updates.getState();
@@ -698,7 +702,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             menu.addCommandItem (&commands, CommandIDs::viewZoomOut);
             menu.addCommandItem (&commands, CommandIDs::viewZoomFit);
             menu.addSeparator();
-            addPlaceholder (menu, "Spectrogram");
+            menu.addCommandItem (&commands, CommandIDs::viewSpectrogram);
             addPlaceholder (menu, "Dark Theme");
             break;
 
@@ -743,7 +747,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
 {
     c.addArray ({ CommandIDs::fileOpen, CommandIDs::fileClose,
                   CommandIDs::editSelectAll, CommandIDs::editSelectNone, CommandIDs::editSettings,
-                  CommandIDs::viewZoomIn, CommandIDs::viewZoomOut, CommandIDs::viewZoomFit,
+                  CommandIDs::viewZoomIn, CommandIDs::viewZoomOut, CommandIDs::viewZoomFit, CommandIDs::viewSpectrogram,
                   CommandIDs::transportPlayStop, CommandIDs::transportStop,
                   CommandIDs::transportRewind, CommandIDs::transportFastForward,
                   CommandIDs::transportGoToStart, CommandIDs::transportGoToEnd, CommandIDs::transportLoop,
@@ -803,6 +807,12 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setInfo ("Zoom to Fit", "Show the whole file", "View", 0);
             info.addDefaultKeypress ('0', ctrl);
             info.setActive (ready);
+            break;
+
+        case CommandIDs::viewSpectrogram:
+            info.setInfo ("Spectrogram", "Show the spectrogram instead of the waveform", "View", 0);
+            info.addDefaultKeypress ('p', ctrl | juce::ModifierKeys::shiftModifier);
+            info.setTicked (waveform.isSpectrogram());
             break;
 
         case CommandIDs::transportPlayStop:
@@ -876,6 +886,13 @@ bool MainComponent::perform (const InvocationInfo& invocation)
         case CommandIDs::viewZoomIn:            waveform.zoomIn(); return true;
         case CommandIDs::viewZoomOut:           waveform.zoomOut(); return true;
         case CommandIDs::viewZoomFit:           waveform.zoomToFit(); return true;
+
+        case CommandIDs::viewSpectrogram:
+            waveform.setSpectrogram (! waveform.isSpectrogram());
+            appProperties.getUserSettings()->setValue ("spectrogram", waveform.isSpectrogram());
+            commands.commandStatusChanged();
+            return true;
+
         case CommandIDs::transportPlayStop:     togglePlay(); return true;
         case CommandIDs::transportStop:         stopPlayback(); return true;
         case CommandIDs::transportRewind:       jumpBy (-jumpSeconds); return true;

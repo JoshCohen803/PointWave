@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio/AudioDocument.h"
+#include "ui/SpectrogramRenderer.h"
 #include "ui/Theme.h"
 
 namespace pointwave
@@ -25,6 +26,9 @@ public:
     void zoomToFit();
     void ensureVisible (juce::int64 sample);
 
+    void setSpectrogram (bool shouldShow);
+    bool isSpectrogram() const noexcept { return spectrogram; }
+
     std::function<void (juce::int64)> onCursorSet;   // single click: move cursor/playhead
     std::function<void()> onSelectionChanged;        // drag-select or select-all
 
@@ -44,6 +48,9 @@ private:
     void paintOverview (juce::Graphics&);
     void paintLane (juce::Graphics&, int channel, juce::Rectangle<int> lane);
     void paintDbScale (juce::Graphics&, juce::Rectangle<int> area);
+    void paintSpectrogramLane (juce::Graphics&, int channel, juce::Rectangle<int> lane);
+    void paintFrequencyScale (juce::Graphics&, juce::Rectangle<int> area);
+    void paintLaneOverlays (juce::Graphics&, int channel, juce::Rectangle<int> lane);
     void paintRuler (juce::Graphics&);
     void paintEmpty (juce::Graphics&);
 
@@ -67,6 +74,11 @@ private:
     DragMode dragMode = DragMode::none;
     juce::int64 dragAnchor = 0;
     bool dragMoved = false;
+
+    bool spectrogram = false;
+    std::unique_ptr<SpectrogramRenderer> spectro;
+    SpectrogramRenderer::Result spectroResult;
+    SpectrogramRenderer::View spectroRequested;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WaveformView)
 };

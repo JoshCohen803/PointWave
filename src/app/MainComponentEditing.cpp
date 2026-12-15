@@ -6,6 +6,8 @@
 
 #include "app/MainComponent.h"
 #include "edit/EditOps.h"
+#include "platform/NativeWindow.h"
+#include "ui/EffectDialog.h"
 #include "util/TimeFormat.h"
 
 namespace pointwave
@@ -25,7 +27,8 @@ std::shared_ptr<AudioDocument> MainComponent::activeDocPtr() const
 
 bool MainComponent::canEdit() const
 {
-    return hasReadyDoc();
+    auto* doc = activeDoc();
+    return doc != nullptr && doc->isReady() && doc->processing.isEmpty() && ! previewing;
 }
 
 bool MainComponent::anyUnsaved() const
@@ -74,12 +77,12 @@ void MainComponent::setDocumentData (AudioDocument& doc, std::shared_ptr<const A
     updateLcd();
 }
 
-void MainComponent::applyEdit (const juce::String& name, juce::int64 start, juce::int64 removeLength,
+void MainComponent::applyEdit (AudioDocument& document, const juce::String& name, juce::int64 start, juce::int64 removeLength,
                                const juce::AudioBuffer<float>& insert, juce::int64 cursorAfter,
                                juce::int64 selStartAfter, juce::int64 selEndAfter, bool isProcessing)
 {
-    auto* doc = activeDoc();
-    if (doc == nullptr || ! doc->isReady())
+    auto* doc = &document;
+    if (! doc->isReady())
         return;
 
     try
@@ -113,6 +116,9 @@ void MainComponent::applyEdit (const juce::String& name, juce::int64 start, juce
 
 void MainComponent::undo()
 {
+    if (! canEdit())
+        return;
+
     auto* doc = activeDoc();
     if (doc == nullptr || ! doc->isReady() || ! doc->history.canUndo())
         return;
@@ -135,6 +141,9 @@ void MainComponent::undo()
 
 void MainComponent::redo()
 {
+    if (! canEdit())
+        return;
+
     auto* doc = activeDoc();
     if (doc == nullptr || ! doc->isReady() || ! doc->history.canRedo())
         return;
@@ -176,27 +185,36 @@ void MainComponent::copySelection()
 
 void MainComponent::cutSelection()
 {
+    if (! canEdit())
+        return;
+
     auto* doc = activeDoc();
     if (doc == nullptr || ! doc->isReady() || ! doc->hasSelection())
         return;
 
     copySelection();
     const auto start = doc->selStart;
-    applyEdit ("Cut", start, doc->selEnd - start, juce::AudioBuffer<float> (doc->data->numChannels, 0), start, 0, 0, false);
+    applyEdit (*doc, "Cut", start, doc->selEnd - start, juce::AudioBuffer<float> (doc->data->numChannels, 0), start, 0, 0, false);
 }
 
 void MainComponent::deleteSelection()
 {
+    if (! canEdit())
+        return;
+
     auto* doc = activeDoc();
     if (doc == nullptr || ! doc->isReady() || ! doc->hasSelection())
         return;
 
     const auto start = doc->selStart;
-    applyEdit ("Delete", start, doc->selEnd - start, juce::AudioBuffer<float> (doc->data->numChannels, 0), start, 0, 0, false);
+    applyEdit (*doc, "Delete", start, doc->selEnd - start, juce::AudioBuffer<float> (doc->data->numChannels, 0), start, 0, 0, false);
 }
 
 void MainComponent::paste()
 {
+    if (! canEdit())
+        return;
+
     auto* doc = activeDoc();
     if (doc == nullptr || ! doc->isReady() || ! clipboard.has_value())
         return;
@@ -211,7 +229,7 @@ void MainComponent::paste()
         const auto start = doc->hasSelection() ? doc->selStart : doc->cursor;
         const auto remove = doc->hasSelection() ? doc->selEnd - doc->selStart : 0;
         const auto length = (juce::int64) audio.getNumSamples();
-        applyEdit ("Paste", start, remove, audio, start, start, start + length, converted);
+        applyEdit (*doc, "Paste", start, remove, audio, start, start, start + length, converted);
     }
     catch (const std::bad_alloc&)
     {
@@ -221,6 +239,9 @@ void MainComponent::paste()
 
 void MainComponent::trimToSelection()
 {
+    if (! canEdit())
+        return;
+
     auto* doc = activeDoc();
     if (doc == nullptr || ! doc->isReady() || ! doc->hasSelection())
         return;
@@ -229,7 +250,7 @@ void MainComponent::trimToSelection()
     {
         const auto length = doc->selEnd - doc->selStart;
         auto kept = edit::copyRange (*doc->data, doc->selStart, length);
-        applyEdit ("Trim", 0, doc->getNumSamples(), kept, 0, 0, length, false);
+        applyEdit (*doc, "Trim", 0, doc->getNumSamples(), kept, 0, 0, length, false);
     }
     catch (const std::bad_alloc&)
     {
@@ -237,88 +258,241 @@ void MainComponent::trimToSelection()
     }
 }
 
-// --- Processing ----------------------------------------------------------------------
 
-void MainComponent::fadeSelection (bool fadeIn)
+// --- Effects -------------------------------------------------------------------------
+
+ParamValues MainComponent::loadEffectValues (const Effect& fx)
 {
+    auto values = fx.defaults();
+    auto* settings = appProperties.getUserSettings();
+    for (auto& [id, v] : values)
+        v = (float) settings->getDoubleValue ("fx." + fx.getId() + "." + id, v);
+    return values;
+}
+
+void MainComponent::saveEffectValues (const Effect& fx, const ParamValues& values)
+{
+    auto* settings = appProperties.getUserSettings();
+    for (const auto& [id, v] : values)
+        settings->setValue ("fx." + fx.getId() + "." + id, (double) v);
+}
+
+void MainComponent::showEffect (int effectIndex)
+{
+    const auto& effects = builtInEffects();
     auto* doc = activeDoc();
-    if (doc == nullptr || ! doc->isReady())
+    if (! juce::isPositiveAndBelow (effectIndex, (int) effects.size()) || effects[(size_t) effectIndex] == nullptr
+        || doc == nullptr || ! canEdit())
         return;
 
-    // Like ocenaudio's effects: the selection, or the whole file without one.
-    const auto start = doc->hasSelection() ? doc->selStart : 0;
-    const auto length = doc->hasSelection() ? doc->selEnd - doc->selStart : doc->getNumSamples();
-
-    try
+    const auto& fx = *effects[(size_t) effectIndex];
+    if (! fx.hasDialog())
     {
-        auto audio = edit::copyRange (*doc->data, start, length);
-        edit::fade (audio, fadeIn);
-        applyEdit (fadeIn ? "Fade In" : "Fade Out", start, length, audio, doc->cursor, doc->selStart, doc->selEnd, true);
+        runEffect (effectIndex, {});
+        return;
     }
-    catch (const std::bad_alloc&)
+
+    if (engine.isPlaying())
+        stopPlayback();
+
+    const auto scope = doc->hasSelection()
+                         ? "the selection (" + formatTimeShort ((double) (doc->selEnd - doc->selStart) / doc->getSampleRate(), 3) + ")"
+                         : juce::String ("the whole file");
+
+    auto* content = new EffectDialog (fx, loadEffectValues (fx), scope);
+    juce::Component::SafePointer<MainComponent> safeThis (this);
+
+    auto close = [safeThis]
     {
-        showEditError ("There isn't enough memory to fade.");
+        if (auto* self = safeThis.getComponent())
+        {
+            self->stopPreview();
+            if (auto* w = self->effectWindow.getComponent())
+                w->exitModalState (0);
+        }
+    };
+
+    content->onPreview = [safeThis, effectIndex] (const ParamValues& values, bool on)
+    {
+        if (auto* self = safeThis.getComponent())
+        {
+            if (on)
+                self->startPreview (effectIndex, values);
+            else
+                self->stopPreview();
+        }
+    };
+    content->onParamsChanged = [safeThis, effectIndex] (const ParamValues& values)
+    {
+        if (auto* self = safeThis.getComponent(); self != nullptr && self->previewing)
+            self->startPreview (effectIndex, values); // re-render with the new settings
+    };
+    content->onApply = [safeThis, effectIndex, close] (const ParamValues& values)
+    {
+        close();
+        if (auto* self = safeThis.getComponent())
+            self->runEffect (effectIndex, values);
+    };
+    content->onCancel = close;
+
+    juce::DialogWindow::LaunchOptions options;
+    options.content.setOwned (content);
+    options.dialogTitle = fx.getName();
+    options.dialogBackgroundColour = theme::windowBg;
+    options.componentToCentreAround = this;
+    options.useNativeTitleBar = true;
+    options.resizable = false;
+    options.escapeKeyTriggersCloseButton = true;
+    effectWindow = options.launchAsync();
+
+    if (auto* w = effectWindow.getComponent())
+    {
+        if (auto* peer = w->getPeer())
+            platform::setDarkTitleBar (peer->getNativeHandle(), theme::isDark());
+
+        // The window's own close button (and Esc) also stop any preview.
+        juce::ModalComponentManager::getInstance()->attachCallback (w, juce::ModalCallbackFunction::create ([safeThis] (int)
+        {
+            if (auto* self = safeThis.getComponent())
+                self->stopPreview();
+        }));
     }
 }
 
-void MainComponent::showNormalizeDialog()
+void MainComponent::startPreview (int effectIndex, const ParamValues& values)
 {
     auto* doc = activeDoc();
+    const auto& fx = *builtInEffects()[(size_t) effectIndex];
     if (doc == nullptr || ! doc->isReady())
         return;
 
-    const auto previous = appProperties.getUserSettings()->getDoubleValue ("normalizePeakDb", -1.0);
+    // Up to 30 seconds from the start of the selection (or the cursor), processed now
+    // and looped, so settings can be adjusted while listening.
+    constexpr double maxSeconds = 30.0;
+    const auto start = doc->hasSelection() ? doc->selStart : (doc->cursor < doc->getNumSamples() ? doc->cursor : 0);
+    const auto end = doc->hasSelection() ? doc->selEnd : doc->getNumSamples();
+    const auto length = juce::jmin (end - start, (juce::int64) (maxSeconds * doc->getSampleRate()));
+    if (length <= 0)
+        return;
 
-    dialog = std::make_unique<juce::AlertWindow> ("Normalize",
-                                                  juce::String ("Raise or lower the ") + (doc->hasSelection() ? "selection" : "whole file")
-                                                      + " so its highest peak reaches this level.",
-                                                  juce::MessageBoxIconType::NoIcon, this);
-    dialog->addTextEditor ("level", juce::String (previous, 1), "Peak level (dBFS):");
-    dialog->addButton ("Normalize", 1, juce::KeyPress (juce::KeyPress::returnKey));
-    dialog->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    auto preview = std::make_shared<AudioData>();
+    preview->sampleRate = doc->getSampleRate();
+    preview->numChannels = doc->data->numChannels;
+    preview->numSamples = length;
+    preview->buffer = edit::copyRange (*doc->data, start, length);
+
+    juce::String error;
+    if (! fx.process (preview->buffer, preview->sampleRate, values, nullptr, error))
+    {
+        stopPreview();
+        if (error.isNotEmpty())
+            showEditError (error);
+        return;
+    }
+
+    // Carry on from the same point when the settings change mid-preview.
+    const auto resumeAt = previewing && engine.isPlaying() ? engine.getPosition() % length : 0;
+
+    previewing = true;
+    previewOffset = start;
+    engine.setSource (preview);
+    engine.setLoop (true, 0, length);
+    engine.play (resumeAt, length);
+    updateStatus();
+}
+
+void MainComponent::stopPreview()
+{
+    if (! previewing)
+        return;
+
+    previewing = false;
+    engine.stop();
+    auto* doc = activeDoc();
+    engine.setSource (doc != nullptr ? doc->data : nullptr);
+    waveform.setPlayhead (-1);
+    updateLoopRegion();
+    updateStatus();
+
+    if (auto* w = effectWindow.getComponent())
+        if (auto* dialogContent = dynamic_cast<EffectDialog*> (w->getContentComponent()))
+            dialogContent->setPreviewing (false);
+}
+
+void MainComponent::runEffect (int effectIndex, const ParamValues& values)
+{
+    const auto& effects = builtInEffects();
+    auto doc = activeDocPtr();
+    if (! juce::isPositiveAndBelow (effectIndex, (int) effects.size()) || effects[(size_t) effectIndex] == nullptr
+        || doc == nullptr || ! canEdit())
+        return;
+
+    const auto& fx = *effects[(size_t) effectIndex];
+    if (fx.hasDialog())
+        saveEffectValues (fx, values);
+
+    if (engine.isPlaying())
+        stopPlayback();
+
+    // Like ocenaudio: the selection, or the whole file without one.
+    const auto start = doc->hasSelection() ? doc->selStart : 0;
+    const auto length = doc->hasSelection() ? doc->selEnd - doc->selStart : doc->getNumSamples();
+    if (length <= 0)
+        return;
+
+    const auto data = doc->data;
+    doc->processing = fx.getName();
+    doc->processProgress = 0.0f;
+    doc->cancelProcessing = false;
+    commands.commandStatusChanged();
+    updateStatus();
 
     juce::Component::SafePointer<MainComponent> safeThis (this);
-    dialog->enterModalState (true, juce::ModalCallbackFunction::create ([safeThis] (int result)
+    auto* shutdown = &shuttingDown;
+    const auto* effect = &fx;
+
+    loader.addJob ([doc, data, start, length, values, effect, safeThis, shutdown]
     {
-        auto* self = safeThis.getComponent();
-        if (self != nullptr && self->dialog != nullptr)
-            self->dialog->setVisible (false);
-        if (self == nullptr || result != 1 || self->dialog == nullptr)
-            return;
+        juce::String error;
+        juce::AudioBuffer<float> audio;
+        bool ok = false;
 
-        const auto text = self->dialog->getTextEditorContents ("level").trim();
-        const auto db = juce::jlimit (-60.0f, 0.0f, text.isEmpty() ? -1.0f : text.getFloatValue());
-        self->appProperties.getUserSettings()->setValue ("normalizePeakDb", (double) db);
-        self->normalize (db);
-    }), false);
-}
-
-void MainComponent::normalize (float targetDb)
-{
-    auto* doc = activeDoc();
-    if (doc == nullptr || ! doc->isReady())
-        return;
-
-    const auto start = doc->hasSelection() ? doc->selStart : 0;
-    const auto length = doc->hasSelection() ? doc->selEnd - doc->selStart : doc->getNumSamples();
-
-    try
-    {
-        auto audio = edit::copyRange (*doc->data, start, length);
-        const auto currentPeak = edit::peak (audio);
-        if (currentPeak <= 0.0f)
+        try
         {
-            showEditError ("There's nothing to normalize: the audio is silent.");
-            return;
+            audio = edit::copyRange (*data, start, length);
+            ok = effect->process (audio, data->sampleRate, values, [doc, shutdown] (float p)
+            {
+                doc->processProgress = p;
+                return ! doc->cancelProcessing.load() && ! shutdown->load();
+            }, error);
+        }
+        catch (const std::bad_alloc&)
+        {
+            error = "There isn't enough memory to apply " + effect->getName() + ".";
         }
 
-        audio.applyGain (std::pow (10.0f, targetDb / 20.0f) / currentPeak);
-        applyEdit ("Normalize", start, length, audio, doc->cursor, doc->selStart, doc->selEnd, true);
-    }
-    catch (const std::bad_alloc&)
-    {
-        showEditError ("There isn't enough memory to normalize.");
-    }
+        if (shutdown->load())
+            return;
+
+        juce::MessageManager::callAsync ([doc, data, start, length, effect, safeThis, ok, error,
+                                          audio = std::move (audio)]
+        {
+            doc->processing.clear();
+            auto* self = safeThis.getComponent();
+            if (self == nullptr)
+                return;
+
+            if (ok && doc->data == data)
+                self->applyEdit (*doc, effect->getName(), start, length, audio,
+                                 doc->cursor, doc->selStart, doc->selEnd, true);
+            else if (error.isNotEmpty())
+                self->showEditError (error);
+
+            self->fileList.refresh();
+            self->commands.commandStatusChanged();
+            self->updateStatus();
+        });
+    });
 }
 
 // --- Saving --------------------------------------------------------------------------

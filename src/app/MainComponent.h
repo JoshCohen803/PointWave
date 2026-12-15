@@ -2,6 +2,7 @@
 
 #include "audio/AudioDocument.h"
 #include "audio/AudioWriter.h"
+#include "effects/Effect.h"
 #include "audio/PlaybackEngine.h"
 #include "ui/FileList.h"
 #include "ui/LevelMeter.h"
@@ -90,7 +91,7 @@ private:
     std::shared_ptr<AudioDocument> activeDocPtr() const;
     bool canEdit() const;
     void setDocumentData (AudioDocument& doc, std::shared_ptr<const AudioData> newData);
-    void applyEdit (const juce::String& name, juce::int64 start, juce::int64 removeLength,
+    void applyEdit (AudioDocument& doc, const juce::String& name, juce::int64 start, juce::int64 removeLength,
                     const juce::AudioBuffer<float>& insert, juce::int64 cursorAfter,
                     juce::int64 selStartAfter, juce::int64 selEndAfter, bool isProcessing);
     void undo();
@@ -100,9 +101,12 @@ private:
     void paste();
     void deleteSelection();
     void trimToSelection();
-    void fadeSelection (bool fadeIn);
-    void showNormalizeDialog();
-    void normalize (float targetDb);
+    void showEffect (int effectIndex);
+    void runEffect (int effectIndex, const ParamValues& values);
+    void startPreview (int effectIndex, const ParamValues& values);
+    void stopPreview();
+    ParamValues loadEffectValues (const Effect& fx);
+    void saveEffectValues (const Effect& fx, const ParamValues& values);
     void showEditError (const juce::String& message);
 
     void save (std::shared_ptr<AudioDocument> doc, std::function<void (bool)> onDone = {});
@@ -120,6 +124,9 @@ private:
     };
     std::optional<Clipboard> clipboard;
     std::unique_ptr<juce::AlertWindow> dialog;
+    juce::Component::SafePointer<juce::DialogWindow> effectWindow;
+    bool previewing = false;
+    juce::int64 previewOffset = 0;
 
     juce::ApplicationCommandManager& commands;
     juce::ApplicationProperties appProperties;

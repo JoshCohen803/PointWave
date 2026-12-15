@@ -10,11 +10,12 @@ A Windows audio editor for radio production, modelled on ocenaudio.
 - Stereo waveform with a dB scale, an overview strip and a time ruler, or a spectrogram.
 - Playback with loop, a large time display with remaining time, and peak/RMS meters.
 - Loudness: integrated and short-term LUFS and true peak in the status bar, plus Analyze > Loudness Statistics for the whole file or a selection.
-- Editing: cut, copy, paste, delete, trim, fade in/out, normalize, with undo/redo (the last 200 edits per file).
+- Editing: cut, copy, paste, delete and trim, with undo/redo (the last 200 edits per file).
+- Effects (on the selection, or the whole file without one): Fade In/Out, Gain, Normalize, Loudness Normalize (LUFS target with a true-peak ceiling), Compressor, Limiter, Noise Gate, Filter/EQ (high-pass, low-pass, shelves, bell, notch), Reverb, Echo, Reverse, Invert Polarity, Remove DC Offset, Silence. Effects with settings have Preview, which loops up to 30 seconds of the processed audio while you adjust them. Long files are processed in the background (Esc cancels). Every effect can be undone.
 - Save to WAV (16-bit, 24-bit or 32-bit float) or FLAC. MP3s open fine but are saved as WAV or FLAC; MP3 export isn't available yet. Saving writes a temporary file first, so a failed save never damages the original. PointWave asks before closing a file with unsaved changes.
 - Light and dark theme, and a choice of audio output device (Settings).
 
-Next: built-in effects, VST3 plugins and multitrack.
+Next: VST3 plugins, then multitrack.
 
 ## Keyboard shortcuts
 

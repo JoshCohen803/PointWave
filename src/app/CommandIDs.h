@@ -44,13 +44,12 @@ enum CommandIDs : int
     transportGoToEnd,
     transportLoop,
 
-    effectFadeIn,
-    effectFadeOut,
-    effectNormalize,
-
     analyzeLoudness,
 
     helpCheckForUpdates,
     helpAbout,
 };
+
+// Effects > (built-in effect N) is effectBase + N (index into builtInEffects()).
+constexpr int effectBase = 0x3000;
 } // namespace pointwave

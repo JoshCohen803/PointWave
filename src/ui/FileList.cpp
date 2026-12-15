@@ -110,6 +110,10 @@ void FileList::paintListBoxItem (int row, juce::Graphics& g, int width, int heig
         detail = doc.error;
         colour = theme::error;
     }
+    else if (doc.processing.isNotEmpty())
+    {
+        detail = doc.processing + "... " + juce::String (juce::roundToInt (doc.processProgress.load() * 100.0f)) + "%";
+    }
     else if (doc.saving)
     {
         detail = "Saving... " + juce::String (juce::roundToInt (doc.saveProgress.load() * 100.0f)) + "%";

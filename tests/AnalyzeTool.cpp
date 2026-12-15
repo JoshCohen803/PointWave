@@ -1,12 +1,17 @@
 // Command-line checks for PointWave's analysis code.
 //   PointWaveTests loudness <file>   prints EBU R128 statistics for an audio file
 //   PointWaveTests truepeak          checks true-peak accuracy on test tones (exit code 1 = fail)
+//   PointWaveTests effects           checks the built-in effects (exit code 1 = fail)
 #include "analysis/Loudness.h"
+#include "tests/EffectsTest.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <iostream>
 
 int main (int argc, char* argv[])
 {
+    if (argc >= 2 && juce::String (argv[1]) == "effects")
+        return runEffectTests() == 0 ? 0 : 1;
+
     if (argc >= 2 && juce::String (argv[1]) == "truepeak")
     {
         // Sines of known amplitude (-6 dBFS) at many frequencies and phases.

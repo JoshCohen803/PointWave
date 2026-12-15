@@ -19,9 +19,4 @@ std::shared_ptr<AudioData> replaceRange (const AudioData& src, juce::int64 start
 // Mono to more channels copies the mono channel; more channels to mono averages them.
 juce::AudioBuffer<float> conform (const juce::AudioBuffer<float>& in, double inRate, int outChannels, double outRate);
 
-// Linear fade over the whole buffer (ocenaudio's default fade shape).
-void fade (juce::AudioBuffer<float>& buffer, bool fadeIn);
-
-// Highest absolute sample value over all channels.
-float peak (const juce::AudioBuffer<float>& buffer);
 } // namespace pointwave::edit

@@ -1,0 +1,146 @@
+#include "tests/EffectsTest.h"
+#include "effects/Effect.h"
+#include "analysis/Loudness.h"
+#include <iostream>
+
+using namespace pointwave;
+
+namespace
+{
+const Effect& find (const juce::String& id)
+{
+    for (const auto& e : builtInEffects())
+        if (e != nullptr && e->getId() == id)
+            return *e;
+    throw std::runtime_error ("no effect " + id.toStdString());
+}
+
+float peakDb (const juce::AudioBuffer<float>& b, int start = 0, int length = -1)
+{
+    if (length < 0)
+        length = b.getNumSamples() - start;
+    float p = 0.0f;
+    for (int ch = 0; ch < b.getNumChannels(); ++ch)
+        p = juce::jmax (p, b.getMagnitude (ch, start, length));
+    return p > 0.0f ? 20.0f * std::log10 (p) : -200.0f;
+}
+
+float rmsDb (const juce::AudioBuffer<float>& b, int start, int length)
+{
+    const float r = b.getRMSLevel (0, start, length);
+    return r > 0.0f ? 20.0f * std::log10 (r) : -200.0f;
+}
+
+juce::AudioBuffer<float> programme (double rate, int seconds)
+{
+    // Noise with a slow level wobble plus occasional loud transients: something like speech/music.
+    juce::Random random (42);
+    juce::AudioBuffer<float> b (2, (int) rate * seconds);
+    for (int i = 0; i < b.getNumSamples(); ++i)
+    {
+        const float env = 0.25f + 0.2f * (float) std::sin (i / rate * 1.3);
+        const bool hit = (i % (int) rate) < 200;
+        for (int ch = 0; ch < 2; ++ch)
+            b.setSample (ch, i, (random.nextFloat() * 2.0f - 1.0f) * env * (hit ? 4.0f : 1.0f));
+    }
+    return b;
+}
+
+int failures = 0;
+
+void check (bool ok, const juce::String& what)
+{
+    std::cout << (ok ? "  ok    " : "  FAIL  ") << what << "\n";
+    if (! ok)
+        ++failures;
+}
+
+bool run (const juce::String& id, juce::AudioBuffer<float>& b, double rate, ParamValues v)
+{
+    const auto& fx = find (id);
+    auto values = fx.defaults();
+    for (const auto& [k, x] : v)
+        values[k] = x;
+    juce::String error;
+    const bool ok = fx.process (b, rate, values, nullptr, error);
+    if (! ok)
+        std::cout << "  " << id << " failed: " << error << "\n";
+    return ok;
+}
+} // namespace
+
+int runEffectTests()
+{
+    const double rate = 48000.0;
+
+    {
+        auto b = programme (rate, 10);
+        run ("limiter", b, rate, { { "ceiling", -1.0f } });
+        const float p = peakDb (b);
+        check (p <= -1.0f + 0.001f, "limiter keeps peaks under -1 dBFS (got " + juce::String (p, 3) + ")");
+    }
+
+    {
+        auto b = programme (rate, 20);
+        run ("loudnessNormalize", b, rate, { { "target", -16.0f }, { "ceiling", -1.0f } });
+        const auto s = analyseLoudness (b, rate, 0, b.getNumSamples());
+        check (std::abs (s.integrated + 16.0f) < 0.5f, "loudness normalize reaches -16 LUFS (got " + formatLufs (s.integrated) + ")");
+        check (s.truePeak <= -1.0f + 0.05f, "loudness normalize keeps true peak under -1 dBTP (got " + formatLufs (s.truePeak) + ")");
+    }
+
+    {
+        auto b = programme (rate, 20);
+        run ("loudnessNormalize", b, rate, { { "target", -23.0f }, { "limit", 1.0f } });
+        const auto s = analyseLoudness (b, rate, 0, b.getNumSamples());
+        check (std::abs (s.integrated + 23.0f) < 0.05f, "loudness normalize without limiting is exact (got " + formatLufs (s.integrated) + ")");
+    }
+
+    {
+        juce::AudioBuffer<float> b (1, (int) rate * 2);
+        for (int i = 0; i < b.getNumSamples(); ++i)
+            b.setSample (0, i, 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * 1000.0 * i / rate));
+        run ("compressor", b, rate, { { "threshold", -20.0f }, { "ratio", 4.0f }, { "knee", 0.0f } });
+        const float p = peakDb (b, (int) rate, (int) rate);
+        // -6 dBFS in, 14 dB over a -20 dB threshold at 4:1 -> about -16.5 dBFS out.
+        check (std::abs (p + 16.5f) < 1.5f, "compressor 4:1 at -20 dB brings a -6 dBFS tone to about -16.5 (got " + juce::String (p, 2) + ")");
+    }
+
+    {
+        juce::AudioBuffer<float> b (1, (int) rate * 2);
+        juce::Random random (7);
+        for (int i = 0; i < b.getNumSamples(); ++i)
+        {
+            const float level = i < (int) rate ? 0.3f : 0.0003f; // loud second, then -70 dB noise
+            b.setSample (0, i, (random.nextFloat() * 2.0f - 1.0f) * level);
+        }
+        run ("noiseGate", b, rate, { { "threshold", -50.0f }, { "range", -80.0f } });
+        const float quiet = rmsDb (b, (int) (rate * 1.6), (int) (rate * 0.4));
+        const float loud = rmsDb (b, (int) (rate * 0.2), (int) (rate * 0.6));
+        check (quiet < -130.0f, "noise gate silences -70 dB noise (got " + juce::String (quiet, 1) + " dB)");
+        check (loud > -16.0f, "noise gate leaves loud audio alone (got " + juce::String (loud, 1) + " dB)");
+    }
+
+    {
+        juce::AudioBuffer<float> b (1, (int) rate);
+        for (int i = 0; i < b.getNumSamples(); ++i)
+            b.setSample (0, i, 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * 100.0 * i / rate));
+        run ("filter", b, rate, { { "type", 0.0f }, { "frequency", 1000.0f }, { "slope", 1.0f } });
+        const float p = peakDb (b, (int) (rate * 0.5), (int) (rate * 0.5));
+        check (p < -6.0f - 60.0f, "high-pass at 1 kHz (24 dB/oct) removes a 100 Hz tone (got " + juce::String (p, 1) + " dBFS)");
+    }
+
+    {
+        juce::AudioBuffer<float> b (2, 1000);
+        for (int i = 0; i < 1000; ++i)
+            for (int ch = 0; ch < 2; ++ch)
+                b.setSample (ch, i, (float) i / 1000.0f);
+        auto original = b;
+        run ("gain", b, rate, { { "gain", -6.0206f } });
+        check (std::abs (b.getSample (0, 999) - original.getSample (0, 999) * 0.5f) < 1.0e-5f, "gain -6.02 dB halves the level");
+        run ("reverse", b, rate, {});
+        check (std::abs (b.getSample (1, 0) - original.getSample (1, 999) * 0.5f) < 1.0e-5f, "reverse");
+    }
+
+    std::cout << (failures == 0 ? "all effect checks passed\n" : "effect checks FAILED\n");
+    return failures;
+}

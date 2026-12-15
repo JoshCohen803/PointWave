@@ -498,6 +498,12 @@ void MainComponent::selectAll()
 
 void MainComponent::selectNone()
 {
+    if (auto* doc = activeDoc(); doc != nullptr && doc->processing.isNotEmpty())
+    {
+        doc->cancelProcessing = true; // Esc cancels a running effect
+        return;
+    }
+
     if (auto* doc = activeDoc())
     {
         doc->clearSelection();
@@ -536,13 +542,13 @@ void MainComponent::timerCallback()
 
     const bool playing = engine.isPlaying();
     if (playing)
-        waveform.setPlayhead (engine.getPosition());
+        waveform.setPlayhead (engine.getPosition() + (previewing ? previewOffset : 0));
 
     float peak[2], rms[2];
     engine.getAndResetLevels (peak, rms);
     meter.push (peak, rms, dt);
 
-    if (std::any_of (docs.begin(), docs.end(), [] (const auto& d) { return d->loading || d->saving; }))
+    if (std::any_of (docs.begin(), docs.end(), [] (const auto& d) { return d->loading || d->saving || d->processing.isNotEmpty(); }))
     {
         fileList.refresh();
         if (auto* doc = activeDoc(); doc != nullptr && doc->loading)
@@ -577,8 +583,8 @@ void MainComponent::updateLcd()
 
     if (engine.isPlaying())
     {
-        const auto pos = juce::jmin (engine.getPosition(), n);
-        const auto end = loopOn ? n : playEnd;
+        const auto pos = juce::jmin (engine.getPosition() + (previewing ? previewOffset : 0), n);
+        const auto end = (loopOn || previewing) ? n : playEnd;
         toolbar.lcd.setTimes ((double) pos / sr, (double) juce::jmax<juce::int64> (0, end - pos) / sr, selLength);
     }
     else
@@ -596,8 +602,12 @@ void MainComponent::updateStatus()
         sections.add ("Ready");
     else if (doc->loading)
         sections.add ("Loading...");
+    else if (doc->processing.isNotEmpty())
+        sections.add ("Applying " + doc->processing + "... " + juce::String (juce::roundToInt (doc->processProgress.load() * 100.0f)) + "% (Esc to cancel)");
     else if (doc->saving)
         sections.add ("Saving... " + juce::String (juce::roundToInt (doc->saveProgress.load() * 100.0f)) + "%");
+    else if (previewing)
+        sections.add ("Previewing");
     else if (engine.isPlaying())
         sections.add (loopOn ? "Playing (loop)" : "Playing");
     else
@@ -801,11 +811,17 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             break;
 
         case 4: // Effects
-            menu.addCommandItem (&commands, CommandIDs::effectFadeIn);
-            menu.addCommandItem (&commands, CommandIDs::effectFadeOut);
-            menu.addSeparator();
-            menu.addCommandItem (&commands, CommandIDs::effectNormalize);
+        {
+            const auto& effects = builtInEffects();
+            for (size_t i = 0; i < effects.size(); ++i)
+            {
+                if (effects[i] == nullptr)
+                    menu.addSeparator();
+                else
+                    menu.addCommandItem (&commands, effectBase + (int) i);
+            }
             break;
+        }
         case 5: addPlaceholder (menu, "(Generators arrive in a later version)"); break;
         case 6: // Analyze
             menu.addCommandItem (&commands, CommandIDs::analyzeLoudness);
@@ -835,7 +851,6 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
     c.addArray ({ CommandIDs::fileOpen, CommandIDs::fileClose, CommandIDs::fileSave, CommandIDs::fileSaveAs,
                   CommandIDs::editUndo, CommandIDs::editRedo, CommandIDs::editCut, CommandIDs::editCopy, CommandIDs::editPaste,
                   CommandIDs::editDelete, CommandIDs::editTrim,
-                  CommandIDs::effectFadeIn, CommandIDs::effectFadeOut, CommandIDs::effectNormalize,
                   CommandIDs::fileNext, CommandIDs::filePrevious,
                   CommandIDs::viewZoomSelection, CommandIDs::viewPageBack, CommandIDs::viewPageForward, CommandIDs::viewWaveform,
                   CommandIDs::transportPause, CommandIDs::transportCursorToPlayhead,
@@ -846,6 +861,10 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                   CommandIDs::transportRewind, CommandIDs::transportFastForward,
                   CommandIDs::transportGoToStart, CommandIDs::transportGoToEnd, CommandIDs::transportLoop,
                   CommandIDs::analyzeLoudness, CommandIDs::helpCheckForUpdates, CommandIDs::helpAbout });
+
+    for (size_t i = 0; i < builtInEffects().size(); ++i)
+        if (builtInEffects()[i] != nullptr)
+            c.add (effectBase + (int) i);
 }
 
 void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -883,7 +902,7 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             const auto name = ready ? activeDoc()->history.undoName() : juce::String();
             info.setInfo (name.isNotEmpty() ? "Undo " + name : juce::String ("Undo"), "Undo the last edit", "Edit", 0);
             info.addDefaultKeypress ('z', ctrl);
-            info.setActive (ready && activeDoc()->history.canUndo());
+            info.setActive (canEdit() && activeDoc()->history.canUndo());
             break;
         }
 
@@ -893,14 +912,14 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setInfo (name.isNotEmpty() ? "Redo " + name : juce::String ("Redo"), "Redo the last undone edit", "Edit", 0);
             info.addDefaultKeypress ('y', ctrl);
             info.addDefaultKeypress ('z', ctrl | juce::ModifierKeys::shiftModifier);
-            info.setActive (ready && activeDoc()->history.canRedo());
+            info.setActive (canEdit() && activeDoc()->history.canRedo());
             break;
         }
 
         case CommandIDs::editCut:
             info.setInfo ("Cut", "Cut the selection to the clipboard", "Edit", 0);
             info.addDefaultKeypress ('x', ctrl);
-            info.setActive (ready && activeDoc()->hasSelection());
+            info.setActive (canEdit() && activeDoc()->hasSelection());
             break;
 
         case CommandIDs::editCopy:
@@ -912,35 +931,20 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case CommandIDs::editPaste:
             info.setInfo ("Paste", "Insert the clipboard at the cursor, or replace the selection", "Edit", 0);
             info.addDefaultKeypress ('v', ctrl);
-            info.setActive (ready && clipboard.has_value());
+            info.setActive (canEdit() && clipboard.has_value());
             break;
 
         case CommandIDs::editDelete:
             info.setInfo ("Delete", "Delete the selection", "Edit", 0);
             info.addDefaultKeypress (juce::KeyPress::deleteKey, 0);
             info.addDefaultKeypress (juce::KeyPress::backspaceKey, 0);
-            info.setActive (ready && activeDoc()->hasSelection());
+            info.setActive (canEdit() && activeDoc()->hasSelection());
             break;
 
         case CommandIDs::editTrim:
             info.setInfo ("Trim", "Keep only the selection", "Edit", 0);
             info.addDefaultKeypress ('t', ctrl);
-            info.setActive (ready && activeDoc()->hasSelection());
-            break;
-
-        case CommandIDs::effectFadeIn:
-            info.setInfo ("Fade In", "Fade in the selection (or the whole file)", "Effects", 0);
-            info.setActive (ready);
-            break;
-
-        case CommandIDs::effectFadeOut:
-            info.setInfo ("Fade Out", "Fade out the selection (or the whole file)", "Effects", 0);
-            info.setActive (ready);
-            break;
-
-        case CommandIDs::effectNormalize:
-            info.setInfo ("Normalize...", "Set the peak level of the selection (or the whole file)", "Effects", 0);
-            info.setActive (ready);
+            info.setActive (canEdit() && activeDoc()->hasSelection());
             break;
 
         case CommandIDs::editSelectAll:
@@ -1094,7 +1098,18 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setInfo ("About PointWave", "Show version information", "Help", 0);
             break;
 
-        default: break;
+        default:
+        {
+            const int index = id - effectBase;
+            const auto& effects = builtInEffects();
+            if (juce::isPositiveAndBelow (index, (int) effects.size()) && effects[(size_t) index] != nullptr)
+            {
+                const auto& fx = *effects[(size_t) index];
+                info.setInfo (fx.getName() + (fx.hasDialog() ? "..." : ""), fx.getDescription(), "Effects", 0);
+                info.setActive (canEdit());
+            }
+            break;
+        }
     }
 }
 
@@ -1113,9 +1128,6 @@ bool MainComponent::perform (const InvocationInfo& invocation)
         case CommandIDs::editPaste:             paste(); return true;
         case CommandIDs::editDelete:            deleteSelection(); return true;
         case CommandIDs::editTrim:              trimToSelection(); return true;
-        case CommandIDs::effectFadeIn:          fadeSelection (true); return true;
-        case CommandIDs::effectFadeOut:         fadeSelection (false); return true;
-        case CommandIDs::effectNormalize:       showNormalizeDialog(); return true;
         case CommandIDs::editSelectAll:         selectAll(); return true;
         case CommandIDs::editSelectNone:        selectNone(); return true;
         case CommandIDs::editSettings:          showSettings(); return true;
@@ -1165,7 +1177,13 @@ bool MainComponent::perform (const InvocationInfo& invocation)
         case CommandIDs::analyzeLoudness:       showLoudnessStatistics(); return true;
         case CommandIDs::helpCheckForUpdates:   updates.checkNow(); showSettings (1); return true;
         case CommandIDs::helpAbout:             showAbout(); return true;
-        default:                                return false;
+        default:
+            if (juce::isPositiveAndBelow (invocation.commandID - effectBase, (int) builtInEffects().size()))
+            {
+                showEffect (invocation.commandID - effectBase);
+                return true;
+            }
+            return false;
     }
 }
 

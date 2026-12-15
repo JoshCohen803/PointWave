@@ -95,28 +95,4 @@ juce::AudioBuffer<float> conform (const juce::AudioBuffer<float>& in, double inR
     return out;
 }
 
-void fade (juce::AudioBuffer<float>& buffer, bool fadeIn)
-{
-    const int n = buffer.getNumSamples();
-    if (n <= 0)
-        return;
-
-    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
-    {
-        auto* d = buffer.getWritePointer (ch);
-        for (int i = 0; i < n; ++i)
-        {
-            const float t = n > 1 ? (float) i / (float) (n - 1) : 1.0f;
-            d[i] *= fadeIn ? t : 1.0f - t;
-        }
-    }
-}
-
-float peak (const juce::AudioBuffer<float>& buffer)
-{
-    float p = 0.0f;
-    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
-        p = juce::jmax (p, buffer.getMagnitude (ch, 0, buffer.getNumSamples()));
-    return p;
-}
 } // namespace pointwave::edit

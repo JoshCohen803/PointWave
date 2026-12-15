@@ -17,3 +17,5 @@ jobs:
         run: cmake --build build --config Release --parallel
       - name: Check loudness/true-peak accuracy
         run: build/PointWaveTests_artefacts/Release/PointWaveTests.exe truepeak
+      - name: Check built-in effects
+        run: build/PointWaveTests_artefacts/Release/PointWaveTests.exe effects

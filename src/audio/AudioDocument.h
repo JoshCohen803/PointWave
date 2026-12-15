@@ -29,6 +29,9 @@ struct AudioDocument
     bool processed = false;          // samples changed by processing (fades etc.): dither when saving to 16-bit
     bool saving = false;
     std::atomic<float> saveProgress { 0.0f };
+    juce::String processing;         // name of the effect being applied in the background, if any
+    std::atomic<float> processProgress { 0.0f };
+    std::atomic<bool> cancelProcessing { false };
 
     // View state, kept per file so switching files restores it.
     bool fitToWindow = true;

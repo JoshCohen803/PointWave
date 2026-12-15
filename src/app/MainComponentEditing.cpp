@@ -8,6 +8,7 @@
 #include "edit/EditOps.h"
 #include "platform/NativeWindow.h"
 #include "ui/EffectDialog.h"
+#include "ui/PluginPanel.h"
 #include "util/TimeFormat.h"
 
 namespace pointwave
@@ -408,8 +409,17 @@ void MainComponent::stopPreview()
 
     previewing = false;
     engine.stop();
-    auto* doc = activeDoc();
-    engine.setSource (doc != nullptr ? doc->data : nullptr);
+
+    if (pluginPreview)
+    {
+        pluginPreview = false;
+        engine.clearInsertAndWait(); // the source was the file itself: nothing to swap back
+    }
+    else
+    {
+        auto* doc = activeDoc();
+        engine.setSource (doc != nullptr ? doc->data : nullptr);
+    }
     waveform.setPlayhead (-1);
     updateLoopRegion();
     updateStatus();
@@ -417,6 +427,8 @@ void MainComponent::stopPreview()
     if (auto* w = effectWindow.getComponent())
         if (auto* dialogContent = dynamic_cast<EffectDialog*> (w->getContentComponent()))
             dialogContent->setPreviewing (false);
+        else if (auto* panel = dynamic_cast<PluginPanel*> (w->getContentComponent()))
+            panel->setPreviewing (false);
 }
 
 void MainComponent::runEffect (int effectIndex, const ParamValues& values)

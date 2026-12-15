@@ -42,6 +42,7 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
     appProperties.setStorageParameters (options);
 
     formatManager.registerBasicFormats();
+    pluginHost = std::make_unique<PluginHost> (*appProperties.getUserSettings());
 
     auto savedDevice = appProperties.getUserSettings()->getXmlValue ("audioDevice");
     engine.initialise (savedDevice.get());
@@ -107,6 +108,8 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
 MainComponent::~MainComponent()
 {
     shuttingDown = true;
+    stopPreview();
+    engine.clearInsertAndWait(); // plug-in instances must go before the plug-in host
     loader.removeAllJobs (true, 10000);
     stopTimer();
     updates.removeChangeListener (this);
@@ -680,7 +683,7 @@ void MainComponent::refreshUpdateBar()
 void MainComponent::showSettings (int tab)
 {
     SettingsComponent::show (engine.getDeviceManager(), updates, *appProperties.getUserSettings(), this, tab,
-                             [this] (bool dark) { setDarkTheme (dark); });
+                             [this] (bool dark) { setDarkTheme (dark); }, *pluginHost);
 }
 
 // --- Theme ---------------------------------------------------------------------------
@@ -820,6 +823,8 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
                 else
                     menu.addCommandItem (&commands, effectBase + (int) i);
             }
+            menu.addSeparator();
+            addPluginMenu (menu);
             break;
         }
         case 5: addPlaceholder (menu, "(Generators arrive in a later version)"); break;

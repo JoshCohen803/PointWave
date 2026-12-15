@@ -3,6 +3,7 @@
 #include "audio/AudioData.h"
 #include "analysis/Loudness.h"
 #include <juce_audio_devices/juce_audio_devices.h>
+#include <juce_audio_processors/juce_audio_processors.h>
 
 namespace pointwave
 {
@@ -40,6 +41,14 @@ public:
     float getLiveShortTerm() const noexcept       { return liveShortTerm.load(); }
     float getLiveMomentary() const noexcept       { return liveMomentary.load(); }
 
+    // Live insert effect (VST3 preview), applied to the output while playing. Message thread.
+    // The processor must already be prepared for getDeviceSampleRate() / getDeviceBlockSize().
+    void setInsert (std::shared_ptr<juce::AudioProcessor> processor);
+    // Removes the insert and waits (briefly) until the audio thread can no longer be using it.
+    void clearInsertAndWait();
+    double getDeviceSampleRate() const noexcept   { return deviceRate.load(); }
+    int getDeviceBlockSize() const;
+
     // Highest peak and RMS (linear) per output channel since the last call.
     void getAndResetLevels (float peak[2], float rms[2]) noexcept;
 
@@ -63,6 +72,12 @@ private:
         juce::uint64 safeAfterCallback;
     };
     std::vector<Retired> retired;
+    struct RetiredProcessor
+    {
+        std::shared_ptr<juce::AudioProcessor> processor;
+        juce::uint64 safeAfterCallback;
+    };
+    std::vector<RetiredProcessor> retiredProcessors;
 
     // Shared with the audio thread.
     std::atomic<const AudioData*> source { nullptr };
@@ -71,6 +86,13 @@ private:
     std::atomic<double> reportedPos { 0.0 }, deviceRate { 44100.0 };
     std::atomic<juce::uint64> callbackCount { 0 };
     std::atomic<float> peakLevel[2] {}, rmsLevel[2] {};
+
+    // Insert effect: published through the atomic once its buffer is ready.
+    std::shared_ptr<juce::AudioProcessor> insertOwner;   // message thread
+    std::atomic<juce::AudioProcessor*> insert { nullptr };
+    std::atomic<double> insertRate { 0.0 };
+    juce::AudioBuffer<float> insertBuffer;               // sized before publishing; then audio thread only
+    juce::MidiBuffer insertMidi;
 
     double position = 0.0; // audio thread only
     LoudnessMeter liveMeter; // audio thread only (prepared before the device starts)

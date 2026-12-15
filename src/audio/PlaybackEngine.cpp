@@ -82,6 +82,47 @@ void PlaybackEngine::setLoop (bool enabled, juce::int64 start, juce::int64 end)
     loopEnabled.store (enabled && end > start);
 }
 
+int PlaybackEngine::getDeviceBlockSize() const
+{
+    if (auto* device = deviceManager.getCurrentAudioDevice())
+        return device->getCurrentBufferSizeSamples();
+    return 512;
+}
+
+void PlaybackEngine::setInsert (std::shared_ptr<juce::AudioProcessor> processor)
+{
+    clearInsertAndWait();
+    if (processor == nullptr)
+        return;
+
+    // Size the scratch buffer while nothing on the audio thread can be using it.
+    const int channels = juce::jmax (2, processor->getTotalNumInputChannels(), processor->getTotalNumOutputChannels());
+    insertBuffer.setSize (channels, juce::jmax (512, getDeviceBlockSize()), false, true, false);
+    insertMidi.ensureSize (256);
+    insertRate.store (deviceRate.load());
+
+    insertOwner = std::move (processor);
+    insert.store (insertOwner.get());
+}
+
+void PlaybackEngine::clearInsertAndWait()
+{
+    if (insertOwner == nullptr)
+        return;
+
+    insert.store (nullptr);
+
+    // A callback that started before the store may still be inside processBlock: wait for
+    // two more callbacks to complete (or the device to be stopped).
+    const auto target = callbackCount.load() + 2;
+    const auto startedAt = juce::Time::getMillisecondCounter();
+    while (deviceRunning.load() && callbackCount.load() < target
+           && juce::Time::getMillisecondCounter() - startedAt < 1000)
+        juce::Thread::sleep (1);
+
+    insertOwner.reset();
+}
+
 void PlaybackEngine::getAndResetLevels (float peak[2], float rms[2]) noexcept
 {
     for (int i = 0; i < 2; ++i)
@@ -173,6 +214,34 @@ void PlaybackEngine::audioDeviceIOCallbackWithContext (const float* const*, int,
             }
 
             position += ratio;
+        }
+
+        // Live insert effect (plugin preview). Prepared for this device rate before it was
+        // published; skipped if the device has since changed rate.
+        if (auto* fx = insert.load(); fx != nullptr && insertRate.load() == deviceRate.load() && numOutputChannels > 0)
+        {
+            const int scratchChannels = insertBuffer.getNumChannels();
+            const int scratchSize = insertBuffer.getNumSamples();
+            for (int offset = 0; offset < numSamples; offset += scratchSize)
+            {
+                const int len = juce::jmin (scratchSize, numSamples - offset);
+                for (int ch = 0; ch < scratchChannels; ++ch)
+                {
+                    const float* out = ch < numOutputChannels ? outputChannelData[ch] : nullptr;
+                    if (out != nullptr && ch < 2)
+                        insertBuffer.copyFrom (ch, 0, out + offset, len);
+                    else
+                        insertBuffer.clear (ch, 0, len);
+                }
+
+                juce::AudioBuffer<float> view (insertBuffer.getArrayOfWritePointers(), scratchChannels, len);
+                insertMidi.clear();
+                fx->processBlock (view, insertMidi);
+
+                for (int ch = 0; ch < juce::jmin (numOutputChannels, 2); ++ch)
+                    if (outputChannelData[ch] != nullptr)
+                        juce::FloatVectorOperations::copy (outputChannelData[ch] + offset, view.getReadPointer (ch), len);
+            }
         }
 
         reportedPos.store (position);

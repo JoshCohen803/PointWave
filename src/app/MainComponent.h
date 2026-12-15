@@ -3,6 +3,7 @@
 #include "audio/AudioDocument.h"
 #include "audio/AudioWriter.h"
 #include "effects/Effect.h"
+#include "plugins/PluginHost.h"
 #include "audio/PlaybackEngine.h"
 #include "ui/FileList.h"
 #include "ui/LevelMeter.h"
@@ -40,7 +41,7 @@ public:
     // MenuBarModel
     juce::StringArray getMenuBarNames() override;
     juce::PopupMenu getMenuForIndex (int menuIndex, const juce::String& menuName) override;
-    void menuItemSelected (int, int) override {}
+    void menuItemSelected (int menuItemID, int topLevelMenuIndex) override;
 
     // ApplicationCommandTarget
     juce::ApplicationCommandTarget* getNextCommandTarget() override;
@@ -109,6 +110,11 @@ private:
     void saveEffectValues (const Effect& fx, const ParamValues& values);
     void showEditError (const juce::String& message);
 
+    // VST3 plug-ins (MainComponentPlugins.cpp)
+    void showPluginEffect (const juce::PluginDescription& description);
+    void runPluginEffect (std::shared_ptr<juce::AudioPluginInstance> plugin, const juce::PluginDescription& description);
+    void addPluginMenu (juce::PopupMenu& menu);
+
     void save (std::shared_ptr<AudioDocument> doc, std::function<void (bool)> onDone = {});
     void saveAs (std::shared_ptr<AudioDocument> doc, std::function<void (bool)> onDone = {});
     void startSave (std::shared_ptr<AudioDocument> doc, juce::File target, SaveOptions options,
@@ -126,6 +132,10 @@ private:
     std::unique_ptr<juce::AlertWindow> dialog;
     juce::Component::SafePointer<juce::DialogWindow> effectWindow;
     bool previewing = false;
+    bool pluginPreview = false;
+    std::unique_ptr<PluginHost> pluginHost;
+    juce::Array<juce::PluginDescription> menuPlugins;
+    static constexpr int pluginScanMenuItem = 0x5fff, pluginMenuBase = 0x6000;
     juce::int64 previewOffset = 0;
 
     juce::ApplicationCommandManager& commands;

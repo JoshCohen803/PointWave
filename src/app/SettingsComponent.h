@@ -2,6 +2,7 @@
 
 #include "ui/Theme.h"
 #include "update/UpdateManager.h"
+#include "plugins/PluginHost.h"
 #include "platform/NativeWindow.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 
@@ -180,20 +181,53 @@ private:
     juce::ToggleButton light, dark;
 };
 
+// Settings > Plugins: find VST3 plug-ins (Options > Scan).
+class PluginSettingsPage final : public juce::Component
+{
+public:
+    PluginSettingsPage (PluginHost& host, juce::PropertiesFile& props)
+        : list (host.getFormats(), host.getKnownPlugins(), host.getDeadMansPedalFile(), &props, true)
+    {
+        addAndMakeVisible (list);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (theme::windowBg);
+        auto r = getLocalBounds().reduced (16, 12);
+        g.setColour (theme::text);
+        g.setFont (theme::uiFont (14.0f, true));
+        g.drawText ("VST3 plug-ins", r.removeFromTop (20), juce::Justification::centredLeft);
+        g.setColour (theme::textDim);
+        g.setFont (theme::uiFont (12.5f));
+        g.drawFittedText ("Click Options, then \"Scan for new or updated VST3 plug-ins\". Found plug-ins appear in "
+                          "Effects > VST3 Plug-ins.", r.removeFromTop (36), juce::Justification::centredLeft, 2);
+    }
+
+    void resized() override
+    {
+        list.setBounds (getLocalBounds().reduced (12).withTrimmedTop (60));
+    }
+
+private:
+    juce::PluginListComponent list;
+};
+
 // The Settings window: one tab per area.
 class SettingsComponent final : public juce::Component
 {
 public:
     SettingsComponent (juce::AudioDeviceManager& deviceManager, UpdateManager& updates, juce::PropertiesFile& props,
-                       std::function<void (bool)> setDarkTheme)
+                       std::function<void (bool)> setDarkTheme, PluginHost& plugins)
     {
         tabs.setTabBarDepth (28);
         tabs.setOutline (0);
         tabs.addTab ("Audio", theme::windowBg, new AudioSettingsPage (deviceManager), true);
         tabs.addTab ("Updates", theme::windowBg, new UpdateSettingsPage (updates, props), true);
         tabs.addTab ("Appearance", theme::windowBg, new AppearanceSettingsPage (std::move (setDarkTheme)), true);
+        tabs.addTab ("Plugins", theme::windowBg, new PluginSettingsPage (plugins, props), true);
         addAndMakeVisible (tabs);
-        setSize (560, 400);
+        setSize (640, 460);
     }
 
     void resized() override { tabs.setBounds (getLocalBounds()); }
@@ -206,9 +240,9 @@ public:
 
     static void show (juce::AudioDeviceManager& deviceManager, UpdateManager& updates,
                       juce::PropertiesFile& props, juce::Component* parent, int initialTab,
-                      std::function<void (bool)> setDarkTheme)
+                      std::function<void (bool)> setDarkTheme, PluginHost& plugins)
     {
-        auto* content = new SettingsComponent (deviceManager, updates, props, std::move (setDarkTheme));
+        auto* content = new SettingsComponent (deviceManager, updates, props, std::move (setDarkTheme), plugins);
         content->tabs.setCurrentTabIndex (initialTab);
 
         juce::DialogWindow::LaunchOptions options;

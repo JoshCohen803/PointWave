@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.24)
 # The ONE version number for PointWave. The app, the installer and the git
 # tag (vX.Y.Z) all come from this. See RELEASING.md.
 # ---------------------------------------------------------------------------
-project(PointWave VERSION 3.0.0 LANGUAGES C CXX)
+project(PointWave VERSION 4.0.0 LANGUAGES C CXX)
 
 # GitHub "owner/repo" the in-app updater checks for new releases.
 set(POINTWAVE_GITHUB_REPO "JoshCohen803/PointWave")
@@ -38,6 +38,8 @@ target_sources(PointWave PRIVATE
     src/app/MainWindow.cpp
     src/app/MainComponent.cpp
     src/app/MainComponentEditing.cpp
+    src/app/MainComponentPlugins.cpp
+    src/plugins/PluginHost.cpp
     src/audio/AudioWriter.cpp
     src/edit/EditOps.cpp
     src/effects/Dynamics.cpp
@@ -63,7 +65,12 @@ target_compile_definitions(PointWave PRIVATE
     JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:PointWave,JUCE_VERSION>"
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
-    JUCE_USE_MP3AUDIOFORMAT=1)
+    JUCE_USE_MP3AUDIOFORMAT=1
+    JUCE_PLUGINHOST_VST3=1
+    JUCE_PLUGINHOST_AU=0
+    JUCE_PLUGINHOST_LADSPA=0
+    JUCE_PLUGINHOST_LV2=0
+    JUCE_PLUGINHOST_ARA=0)
 
 target_link_libraries(PointWave
     PRIVATE

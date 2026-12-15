@@ -21,6 +21,8 @@ std::unique_ptr<juce::InputStream> openUrl (const juce::String& address, int& st
 UpdateManager::UpdateManager (juce::String current, juce::String githubRepo)
     : currentVersion (std::move (current)), repo (std::move (githubRepo))
 {
+    // Remove installers left over from a previous update.
+    juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("PointWave-update").deleteRecursively();
 }
 
 UpdateManager::~UpdateManager()

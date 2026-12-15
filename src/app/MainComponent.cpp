@@ -212,6 +212,7 @@ void MainComponent::onLoadFinished (const std::shared_ptr<AudioDocument>& doc, L
         doc->formatName = result.formatName;
         doc->bitsPerSample = result.bitsPerSample;
         doc->isCompressed = result.isCompressed;
+        startLoudnessAnalysis (doc);
     }
     else
     {
@@ -229,6 +230,79 @@ void MainComponent::onLoadFinished (const std::shared_ptr<AudioDocument>& doc, L
     commands.commandStatusChanged();
     updateStatus();
     updateLcd();
+}
+
+void MainComponent::startLoudnessAnalysis (const std::shared_ptr<AudioDocument>& doc)
+{
+    juce::Component::SafePointer<MainComponent> safeThis (this);
+    auto* cancelFlag = &shuttingDown;
+    auto data = doc->data;
+
+    loader.addJob ([doc, data, safeThis, cancelFlag]
+    {
+        auto stats = analyseLoudness (data->buffer, data->sampleRate, 0, data->numSamples,
+                                      [cancelFlag] { return cancelFlag->load(); });
+        if (cancelFlag->load())
+            return;
+
+        juce::MessageManager::callAsync ([doc, safeThis, stats]
+        {
+            doc->loudness = stats;
+            if (auto* self = safeThis.getComponent())
+                self->updateStatus();
+        });
+    });
+}
+
+void MainComponent::showLoudnessStatistics()
+{
+    auto* doc = activeDoc();
+    if (doc == nullptr || ! doc->isReady())
+        return;
+
+    auto show = [] (const juce::String& what, const LoudnessStats& s)
+    {
+        juce::String text;
+        text << what << "\n\n"
+             << "Integrated loudness:  " << formatLufs (s.integrated) << " LUFS\n"
+             << "Loudness range:  " << juce::String (s.loudnessRange, 1) << " LU\n"
+             << "True peak:  " << formatLufs (s.truePeak) << " dBTP\n"
+             << "Max momentary:  " << formatLufs (s.maxMomentary) << " LUFS\n"
+             << "Max short-term:  " << formatLufs (s.maxShortTerm) << " LUFS";
+
+        juce::NativeMessageBox::showForOptionsAsync (juce::MessageBoxOptions()
+                                                         .withIconType (juce::MessageBoxIconType::InfoIcon)
+                                                         .withTitle ("Loudness Statistics")
+                                                         .withMessage (text)
+                                                         .withButton ("OK", 1),
+                                                     nullptr);
+    };
+
+    const auto name = doc->file.getFileName();
+
+    if (! doc->hasSelection())
+    {
+        if (doc->loudness.has_value())
+            show (name + " (whole file)", *doc->loudness);
+        else
+            show (name + "\n\nStill measuring, try again in a moment.", {});
+        return;
+    }
+
+    // Measure the selection in the background, then show it.
+    const auto sr = doc->getSampleRate();
+    const auto what = name + " (selection, " + formatTimeShort ((double) (doc->selEnd - doc->selStart) / sr, 3) + ")";
+    auto data = doc->data;
+    const auto start = doc->selStart, end = doc->selEnd;
+    auto* cancelFlag = &shuttingDown;
+
+    loader.addJob ([data, start, end, what, show, cancelFlag]
+    {
+        auto stats = analyseLoudness (data->buffer, data->sampleRate, start, end,
+                                      [cancelFlag] { return cancelFlag->load(); });
+        if (! cancelFlag->load())
+            juce::MessageManager::callAsync ([what, stats, show] { show (what, stats); });
+    });
 }
 
 void MainComponent::setActive (int index)
@@ -499,6 +573,20 @@ void MainComponent::updateStatus()
 
         if (doc->hasSelection())
             sections.add ("Selection " + formatTimeShort ((double) (doc->selEnd - doc->selStart) / data.sampleRate, 3));
+
+        if (doc->loudness.has_value())
+        {
+            const auto shortTerm = engine.getLiveShortTerm();
+            sections.add ("Integrated " + formatLufs (doc->loudness->integrated) + " LUFS");
+            sections.add ("Short-term " + (engine.isPlaying() && shortTerm > LoudnessMeter::silence
+                                               ? formatLufs (shortTerm) + " LUFS"
+                                               : juce::String::fromUTF8 ("\xe2\x80\x93")));
+            sections.add ("True peak " + formatLufs (doc->loudness->truePeak) + " dBTP");
+        }
+        else
+        {
+            sections.add ("Measuring loudness...");
+        }
     }
 
     sections.add ("Output: " + engine.getOutputDeviceName());
@@ -628,7 +716,9 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
 
         case 4: addPlaceholder (menu, "(Effects arrive in v3)"); break;
         case 5: addPlaceholder (menu, "(Generators arrive in a later version)"); break;
-        case 6: addPlaceholder (menu, "(Analysis tools arrive in a later version)"); break;
+        case 6: // Analyze
+            menu.addCommandItem (&commands, CommandIDs::analyzeLoudness);
+            break;
 
         case 7: // Help
             menu.addCommandItem (&commands, CommandIDs::helpCheckForUpdates);
@@ -657,7 +747,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                   CommandIDs::transportPlayStop, CommandIDs::transportStop,
                   CommandIDs::transportRewind, CommandIDs::transportFastForward,
                   CommandIDs::transportGoToStart, CommandIDs::transportGoToEnd, CommandIDs::transportLoop,
-                  CommandIDs::helpCheckForUpdates, CommandIDs::helpAbout });
+                  CommandIDs::analyzeLoudness, CommandIDs::helpCheckForUpdates, CommandIDs::helpAbout });
 }
 
 void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -756,6 +846,12 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setTicked (loopOn);
             break;
 
+        case CommandIDs::analyzeLoudness:
+            info.setInfo ("Loudness Statistics...", "Measure loudness (EBU R128) of the file or selection", "Analyze", 0);
+            info.addDefaultKeypress ('l', ctrl | juce::ModifierKeys::shiftModifier);
+            info.setActive (ready);
+            break;
+
         case CommandIDs::helpCheckForUpdates:
             info.setInfo ("Check for Updates...", "Check GitHub for a newer version", "Help", 0);
             break;
@@ -798,6 +894,7 @@ bool MainComponent::perform (const InvocationInfo& invocation)
             updateStatus();
             return true;
 
+        case CommandIDs::analyzeLoudness:       showLoudnessStatistics(); return true;
         case CommandIDs::helpCheckForUpdates:   updates.checkNow(); showSettings (1); return true;
         case CommandIDs::helpAbout:             showAbout(); return true;
         default:                                return false;

@@ -58,6 +58,8 @@ private:
     void setActive (int index);
     void closeActive();
     void onLoadFinished (const std::shared_ptr<AudioDocument>& doc, LoadResult result);
+    void startLoudnessAnalysis (const std::shared_ptr<AudioDocument>& doc);
+    void showLoudnessStatistics();
 
     void showOpenDialog();
     void showAbout();

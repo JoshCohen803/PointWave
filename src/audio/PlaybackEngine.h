@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio/AudioData.h"
+#include "analysis/Loudness.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 
 namespace pointwave
@@ -35,6 +36,10 @@ public:
     juce::int64 getPosition() const noexcept      { return (juce::int64) reportedPos.load(); }
     bool consumeReachedEnd() noexcept             { return reachedEnd.exchange (false); }
 
+    // Live loudness of what has played since playback started (LUFS).
+    float getLiveShortTerm() const noexcept       { return liveShortTerm.load(); }
+    float getLiveMomentary() const noexcept       { return liveMomentary.load(); }
+
     // Highest peak and RMS (linear) per output channel since the last call.
     void getAndResetLevels (float peak[2], float rms[2]) noexcept;
 
@@ -68,6 +73,9 @@ private:
     std::atomic<float> peakLevel[2] {}, rmsLevel[2] {};
 
     double position = 0.0; // audio thread only
+    LoudnessMeter liveMeter; // audio thread only (prepared before the device starts)
+    std::atomic<bool> resetLiveMeter { true };
+    std::atomic<float> liveShortTerm { LoudnessMeter::silence }, liveMomentary { LoudnessMeter::silence };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PlaybackEngine)
 };

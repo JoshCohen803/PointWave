@@ -65,6 +65,8 @@ void PlaybackEngine::play (juce::int64 from, juce::int64 endAt)
     seekRequest.store (from);
     reportedPos.store ((double) from);
     reachedEnd.store (false);
+    if (! playing.load())
+        resetLiveMeter.store (true);
     playing.store (true);
 }
 
@@ -103,6 +105,8 @@ void PlaybackEngine::timerCallback()
 void PlaybackEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
 {
     deviceRate.store (device->getCurrentSampleRate());
+    liveMeter.prepare (device->getCurrentSampleRate(), 2, false); // callbacks aren't running yet
+    resetLiveMeter.store (true);
     deviceRunning.store (true);
 }
 
@@ -172,6 +176,22 @@ void PlaybackEngine::audioDeviceIOCallbackWithContext (const float* const*, int,
         }
 
         reportedPos.store (position);
+
+        // Live loudness of the output (no allocation: the meter was prepared up front).
+        if (resetLiveMeter.exchange (false))
+        {
+            liveMeter.reset();
+            liveShortTerm.store (LoudnessMeter::silence);
+            liveMomentary.store (LoudnessMeter::silence);
+        }
+        if (numOutputChannels >= 1 && outputChannelData[0] != nullptr)
+        {
+            const float* meterChannels[2] = { outputChannelData[0],
+                                              numOutputChannels > 1 && outputChannelData[1] != nullptr ? outputChannelData[1] : outputChannelData[0] };
+            liveMeter.process (meterChannels, src->numChannels == 1 ? 1 : 2, i);
+            liveShortTerm.store (liveMeter.getShortTerm());
+            liveMomentary.store (liveMeter.getMomentary());
+        }
 
         if (finished)
         {

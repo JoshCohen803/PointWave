@@ -1,6 +1,8 @@
 #pragma once
 
 #include "audio/AudioData.h"
+#include "analysis/Loudness.h"
+#include <optional>
 
 namespace pointwave
 {
@@ -19,6 +21,8 @@ struct AudioDocument
     std::atomic<float> loadProgress { 0.0f };
     bool loading = true;
     juce::String error;
+
+    std::optional<LoudnessStats> loudness; // whole-file loudness, once analysed
 
     // View state, kept per file so switching files restores it.
     bool fitToWindow = true;

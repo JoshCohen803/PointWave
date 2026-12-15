@@ -1,0 +1,54 @@
+// Command-line checks for PointWave's analysis code.
+//   PointWaveTests loudness <file>   prints EBU R128 statistics for an audio file
+//   PointWaveTests truepeak          checks true-peak accuracy on test tones (exit code 1 = fail)
+#include "analysis/Loudness.h"
+#include <juce_audio_formats/juce_audio_formats.h>
+#include <iostream>
+
+int main (int argc, char* argv[])
+{
+    if (argc >= 2 && juce::String (argv[1]) == "truepeak")
+    {
+        // Sines of known amplitude (-6 dBFS) at many frequencies and phases.
+        double worstOver = 0.0, worstUnder = 0.0;
+        for (double rate : { 44100.0, 48000.0 })
+            for (double freq = 100.0; freq < rate * 0.45; freq *= 1.15)
+                for (double phase = 0.0; phase < 1.0; phase += 0.1)
+                {
+                    juce::AudioBuffer<float> b (1, (int) rate);
+                    for (int i = 0; i < b.getNumSamples(); ++i)
+                        b.setSample (0, i, (float) juce::jmin (1.0, i / 4000.0) * 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * (freq * i / rate + phase)));
+                    const auto s = pointwave::analyseLoudness (b, rate, 0, b.getNumSamples());
+                    const double err = s.truePeak - (-6.0206);
+                    worstOver = juce::jmax (worstOver, err);
+                    worstUnder = juce::jmin (worstUnder, err);
+                    if (std::abs (err) > 0.2)
+                        std::cout << rate << " Hz rate, " << (int) freq << " Hz, phase " << phase << ": error " << err << " dB\n";
+                }
+        std::cout << "worst over-read " << worstOver << " dB, worst under-read " << worstUnder << " dB\n";
+        return (worstOver > 0.1 || worstUnder < -0.1) ? 1 : 0;
+    }
+
+    if (argc < 3 || juce::String (argv[1]) != "loudness")
+    {
+        std::cout << "usage: PointWaveTests loudness <file>\n";
+        return 2;
+    }
+
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (juce::File (juce::String (argv[2]))));
+    if (reader == nullptr)
+    {
+        std::cout << "can't read file\n";
+        return 1;
+    }
+
+    juce::AudioBuffer<float> buffer ((int) reader->numChannels, (int) reader->lengthInSamples);
+    reader->read (&buffer, 0, buffer.getNumSamples(), 0, true, true);
+
+    const auto s = pointwave::analyseLoudness (buffer, reader->sampleRate, 0, buffer.getNumSamples());
+    std::cout << "I=" << s.integrated << " LRA=" << s.loudnessRange << " TP=" << s.truePeak
+              << " Mmax=" << s.maxMomentary << " Smax=" << s.maxShortTerm << "\n";
+    return 0;
+}

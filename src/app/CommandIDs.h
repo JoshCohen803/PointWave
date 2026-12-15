@@ -25,6 +25,8 @@ enum CommandIDs : int
     transportGoToEnd,
     transportLoop,
 
+    analyzeLoudness,
+
     helpCheckForUpdates,
     helpAbout,
 };

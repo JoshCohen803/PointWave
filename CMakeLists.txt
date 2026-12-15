@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.24)
 # The ONE version number for PointWave. The app, the installer and the git
 # tag (vX.Y.Z) all come from this. See RELEASING.md.
 # ---------------------------------------------------------------------------
-project(PointWave VERSION 0.3.0 LANGUAGES C CXX)
+project(PointWave VERSION 0.4.0 LANGUAGES C CXX)
 
 # GitHub "owner/repo" the in-app updater checks for new releases.
 set(POINTWAVE_GITHUB_REPO "JoshCohen803/PointWave")
@@ -37,6 +37,7 @@ target_sources(PointWave PRIVATE
     src/Main.cpp
     src/app/MainWindow.cpp
     src/app/MainComponent.cpp
+    src/analysis/Loudness.cpp
     src/audio/AudioData.cpp
     src/audio/PlaybackEngine.cpp
     src/ui/FileList.cpp
@@ -91,3 +92,10 @@ if(ISCC_EXECUTABLE)
 else()
     message(STATUS "Inno Setup (ISCC.exe) not found: the 'installer' target is unavailable")
 endif()
+
+# --- Command-line checks -------------------------------------------------------
+juce_add_console_app(PointWaveTests PRODUCT_NAME "PointWaveTests")
+target_sources(PointWaveTests PRIVATE tests/AnalyzeTool.cpp src/analysis/Loudness.cpp)
+target_include_directories(PointWaveTests PRIVATE src)
+target_compile_definitions(PointWaveTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_MP3AUDIOFORMAT=1)
+target_link_libraries(PointWaveTests PRIVATE juce::juce_audio_formats PUBLIC juce::juce_recommended_config_flags)

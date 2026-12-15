@@ -13,6 +13,14 @@ struct Clip
     juce::String name;
     double start = 0.0;                    // seconds on the timeline
 
+    // Where the audio came from, for saving sessions: samples [fileOffset, fileOffset + length) of
+    // this file, as long as the file hasn't changed since (fileTime). Empty if it only exists in memory.
+    juce::File file;
+    juce::int64 fileOffset = 0;
+    juce::Time fileTime;
+
+    bool isBackedByFile() const { return file.existsAsFile() && file.getLastModificationTime() == fileTime; }
+
     double length() const noexcept { return data != nullptr ? data->getLengthSeconds() : 0.0; }
     double end() const noexcept    { return start + length(); }
 };

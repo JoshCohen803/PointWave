@@ -4,6 +4,7 @@
 #include "util/TimeFormat.h"
 #include "platform/NativeWindow.h"
 #include "ui/PointWaveLookAndFeel.h"
+#include "multitrack/SessionFile.h"
 
 namespace pointwave
 {
@@ -176,6 +177,12 @@ std::vector<std::shared_ptr<AudioDocument>> MainComponent::openFiles (const juce
     {
         if (! file.existsAsFile())
             continue;
+
+        if (file.hasFileExtension (sessionExtension))
+        {
+            openSession (file);
+            continue;
+        }
 
         auto existing = std::find_if (docs.begin(), docs.end(), [&] (const auto& d) { return d->file == file; });
         if (existing != docs.end())
@@ -373,7 +380,7 @@ void MainComponent::showOpenDialog()
     const auto start = lastFolder.isNotEmpty() ? juce::File (lastFolder)
                                                : juce::File::getSpecialLocation (juce::File::userMusicDirectory);
 
-    chooser = std::make_unique<juce::FileChooser> ("Open audio files", start, formatManager.getWildcardForAllFormats());
+    chooser = std::make_unique<juce::FileChooser> ("Open audio files", start, formatManager.getWildcardForAllFormats() + ";*" + sessionExtension);
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
                               | juce::FileBrowserComponent::canSelectMultipleItems,
                           [this] (const juce::FileChooser& fc) { openFiles (fc.getResults()); });
@@ -804,7 +811,8 @@ void MainComponent::setDarkTheme (bool dark)
 bool MainComponent::isInterestedInFileDrag (const juce::StringArray& files)
 {
     for (const auto& f : files)
-        if (formatManager.findFormatForFileExtension (juce::File (f).getFileExtension()) != nullptr)
+        if (formatManager.findFormatForFileExtension (juce::File (f).getFileExtension()) != nullptr
+            || juce::File (f).hasFileExtension (sessionExtension))
             return true;
     return false;
 }
@@ -853,6 +861,9 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             menu.addCommandItem (&commands, CommandIDs::fileSaveAs);
             menu.addSeparator();
             menu.addCommandItem (&commands, CommandIDs::multitrackSend);
+            menu.addCommandItem (&commands, CommandIDs::fileOpenSession);
+            menu.addCommandItem (&commands, CommandIDs::fileSaveSession);
+            menu.addCommandItem (&commands, CommandIDs::fileSaveSessionAs);
             menu.addCommandItem (&commands, CommandIDs::fileExportMixdown);
             menu.addSeparator();
             menu.addCommandItem (&commands, CommandIDs::filePrevious);
@@ -952,6 +963,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                   CommandIDs::editSelectAll, CommandIDs::editSelectNone, CommandIDs::editSettings,
                   CommandIDs::viewZoomIn, CommandIDs::viewZoomOut, CommandIDs::viewZoomFit, CommandIDs::viewSpectrogram,
                   CommandIDs::viewDarkTheme, CommandIDs::viewMultitrack, CommandIDs::multitrackSend, CommandIDs::fileExportMixdown,
+                  CommandIDs::fileOpenSession, CommandIDs::fileSaveSession, CommandIDs::fileSaveSessionAs,
                   CommandIDs::transportPlayStop, CommandIDs::transportStop,
                   CommandIDs::transportRewind, CommandIDs::transportFastForward,
                   CommandIDs::transportGoToStart, CommandIDs::transportGoToEnd, CommandIDs::transportLoop,
@@ -1163,6 +1175,20 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setActive (ready);
             break;
 
+        case CommandIDs::fileOpenSession:
+            info.setInfo ("Open Session...", "Open a saved multitrack session", "File", 0);
+            break;
+
+        case CommandIDs::fileSaveSession:
+            info.setInfo ("Save Session", "Save the multitrack session", "File", 0);
+            info.setActive (session.hasClips());
+            break;
+
+        case CommandIDs::fileSaveSessionAs:
+            info.setInfo ("Save Session As...", "Save the multitrack session under a new name", "File", 0);
+            info.setActive (session.hasClips());
+            break;
+
         case CommandIDs::fileExportMixdown:
             info.setInfo ("Export Mixdown", "Mix the multitrack session into a new file", "File", 0);
             info.addDefaultKeypress ('e', ctrl | juce::ModifierKeys::shiftModifier);
@@ -1278,6 +1304,19 @@ bool MainComponent::perform (const InvocationInfo& invocation)
         case CommandIDs::viewMultitrack:        setMultitrackMode (! multitrack); return true;
         case CommandIDs::multitrackSend:        sendToMultitrack(); return true;
         case CommandIDs::fileExportMixdown:     exportMixdown(); return true;
+        case CommandIDs::fileSaveSession:       saveSession (false); return true;
+        case CommandIDs::fileSaveSessionAs:     saveSession (true); return true;
+
+        case CommandIDs::fileOpenSession:
+        {
+            const auto lastFolder = appProperties.getUserSettings()->getValue ("lastFolder");
+            chooser = std::make_unique<juce::FileChooser> ("Open multitrack session",
+                                                           lastFolder.isNotEmpty() ? juce::File (lastFolder) : juce::File::getSpecialLocation (juce::File::userMusicDirectory),
+                                                           "*" + juce::String (sessionExtension));
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                  [this] (const juce::FileChooser& fc) { if (fc.getResult().existsAsFile()) openSession (fc.getResult()); });
+            return true;
+        }
         case CommandIDs::fileNext:              if (docs.size() > 1) setActive ((active + 1) % (int) docs.size()); return true;
         case CommandIDs::filePrevious:          if (docs.size() > 1) setActive ((active + (int) docs.size() - 1) % (int) docs.size()); return true;
         case CommandIDs::transportPause:        pausePlayback(); return true;

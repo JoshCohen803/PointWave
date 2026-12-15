@@ -36,6 +36,9 @@ enum CommandIDs : int
     viewMultitrack,
     multitrackSend,
     fileExportMixdown,
+    fileOpenSession,
+    fileSaveSession,
+    fileSaveSessionAs,
 
     transportPlayStop,
     transportStop,

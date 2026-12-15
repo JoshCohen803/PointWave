@@ -127,7 +127,10 @@ private:
     void redoSession();
     void sessionEdited();
     void addClip (const AudioDocument& doc, int track, double start);
-    void addClip (std::shared_ptr<const AudioData> data, const juce::String& name, int track, double start);
+    void addClip (Clip clip, int track);
+    void openSession (const juce::File& file);
+    void saveSession (bool askForName, std::function<void (bool)> onDone = {});
+    bool isSessionModified() const;
     void addPendingClips (const std::shared_ptr<AudioDocument>& doc);
     void sendToMultitrack();
     void deleteSelectedClip();
@@ -190,6 +193,8 @@ private:
     };
     std::vector<PendingClip> pendingClips;
     bool sessionDiscardConfirmed = false;
+    juce::File sessionFile;              // where the session was last saved or opened from
+    int sessionVersion = 0, sessionSavedVersion = 0;
     LevelMeter meter;
     StatusBar statusBar;
     juce::TooltipWindow tooltips { this, 600 };

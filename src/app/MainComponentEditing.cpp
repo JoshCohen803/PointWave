@@ -35,7 +35,7 @@ bool MainComponent::canEdit() const
 bool MainComponent::anyUnsaved() const
 {
     return std::any_of (docs.begin(), docs.end(), [] (const auto& d) { return d->isReady() && d->isModified(); })
-        || session.hasClips(); // sessions aren't saved: never update over one
+        || isSessionModified();
 }
 
 void MainComponent::showEditError (const juce::String& message)
@@ -719,25 +719,37 @@ void MainComponent::requestQuit()
         return;
     }
 
-    // Multitrack sessions aren't saved: check before throwing one away.
-    if (session.hasClips() && ! sessionDiscardConfirmed)
+    // The multitrack session first.
+    if (isSessionModified() && ! sessionDiscardConfirmed)
     {
         juce::Component::SafePointer<MainComponent> safeThis (this);
+        const auto name = sessionFile != juce::File() ? sessionFile.getFileNameWithoutExtension() : juce::String ("the multitrack session");
         juce::NativeMessageBox::showForOptionsAsync (
             juce::MessageBoxOptions()
                 .withIconType (juce::MessageBoxIconType::WarningIcon)
                 .withTitle ("PointWave")
-                .withMessage ("Quit and discard the multitrack session?\n\n"
-                              "Sessions aren't saved. To keep the mix, use File > Export Mixdown and save the result first.")
-                .withButton ("Quit", 1)
+                .withMessage ("Save changes to " + name + "?")
+                .withButton ("Save", 1)
+                .withButton ("Don't Save", 2)
                 .withButton ("Cancel", 0),
             [safeThis] (int result)
             {
-                if (auto* self = safeThis.getComponent(); self != nullptr && result == 1)
+                auto* self = safeThis.getComponent();
+                if (self == nullptr || result == 0)
+                    return;
+
+                if (result == 2)
                 {
                     self->sessionDiscardConfirmed = true;
                     self->requestQuit();
+                    return;
                 }
+
+                self->saveSession (false, [safeThis] (bool saved)
+                {
+                    if (auto* me = safeThis.getComponent(); me != nullptr && saved)
+                        me->requestQuit();
+                });
             });
         return;
     }

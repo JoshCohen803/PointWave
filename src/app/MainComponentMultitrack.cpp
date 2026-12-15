@@ -1,6 +1,7 @@
 #include "app/MainComponent.h"
 #include "app/CommandIDs.h"
 #include "edit/EditOps.h"
+#include "multitrack/SessionFile.h"
 #include "util/TimeFormat.h"
 
 // Multitrack mode: the session, its undo history, transport and mixdown.
@@ -115,6 +116,7 @@ void MainComponent::pushSessionUndo (const juce::String& name)
         sessionUndo.erase (sessionUndo.begin());
     sessionRedo.clear();
     sessionDiscardConfirmed = false;
+    ++sessionVersion;
 }
 
 void MainComponent::undoSession()
@@ -125,6 +127,7 @@ void MainComponent::undoSession()
     sessionRedo.push_back ({ session, sessionUndo.back().name });
     session = std::move (sessionUndo.back().state);
     sessionUndo.pop_back();
+    ++sessionVersion;
     multitrackView.sessionChanged();
     sessionEdited();
 }
@@ -137,6 +140,7 @@ void MainComponent::redoSession()
     sessionUndo.push_back ({ session, sessionRedo.back().name });
     session = std::move (sessionRedo.back().state);
     sessionRedo.pop_back();
+    ++sessionVersion;
     multitrackView.sessionChanged();
     sessionEdited();
 }
@@ -164,31 +168,39 @@ void MainComponent::addClip (const AudioDocument& doc, int track, double start)
 {
     if (! doc.isReady())
         return;
-    addClip (doc.data, doc.file.getFileNameWithoutExtension(), track, start);
+
+    Clip clip;
+    clip.data = doc.data;
+    clip.name = doc.file.getFileNameWithoutExtension();
+    clip.start = start;
+    if (! doc.untitled && ! doc.isModified() && doc.file.existsAsFile())
+    {
+        // Same audio as on disk: a saved session can refer to the file.
+        clip.file = doc.file;
+        clip.fileTime = doc.file.getLastModificationTime();
+    }
+    addClip (std::move (clip), track);
 }
 
-void MainComponent::addClip (std::shared_ptr<const AudioData> data, const juce::String& name, int track, double start)
+void MainComponent::addClip (Clip clip, int track)
 {
-    if (data == nullptr || data->numSamples <= 0)
+    if (clip.data == nullptr || clip.data->numSamples <= 0)
         return;
 
     pushSessionUndo ("Add Clip");
 
     if (session.sampleRate <= 0.0 || ! session.hasClips())
-        session.sampleRate = data->sampleRate;
+        session.sampleRate = clip.data->sampleRate;
 
     if (! juce::isPositiveAndBelow (track, (int) session.tracks.size()))
     {
         Track t;
-        t.name = name;
+        t.name = clip.name;
         session.tracks.push_back (std::move (t));
         track = (int) session.tracks.size() - 1;
     }
 
-    Clip clip;
-    clip.data = std::move (data);
-    clip.name = name;
-    clip.start = juce::jmax (0.0, start);
+    clip.start = juce::jmax (0.0, clip.start);
 
     auto& clips = session.tracks[(size_t) track].clips;
     clips.push_back (clip);
@@ -228,8 +240,16 @@ void MainComponent::sendToMultitrack()
     if (doc == nullptr || ! doc->isReady())
         return;
 
-    auto name = doc->file.getFileNameWithoutExtension();
-    std::shared_ptr<const AudioData> data = doc->data;
+    Clip clip;
+    clip.name = doc->file.getFileNameWithoutExtension();
+    clip.data = doc->data;
+    if (! doc->untitled && ! doc->isModified() && doc->file.existsAsFile())
+    {
+        clip.file = doc->file;
+        clip.fileTime = doc->file.getLastModificationTime();
+    }
+    auto& name = clip.name;
+    auto& data = clip.data;
 
     if (doc->hasSelection())
     {
@@ -243,6 +263,7 @@ void MainComponent::sendToMultitrack()
             part->buffer = edit::copyRange (*doc->data, doc->selStart, part->numSamples);
             part->buildPeaks();
             data = std::move (part);
+            clip.fileOffset = doc->selStart;
             name << " (part)";
         }
         catch (const std::bad_alloc&)
@@ -252,9 +273,9 @@ void MainComponent::sendToMultitrack()
         }
     }
 
-    const auto at = multitrackView.getCursor();
+    clip.start = multitrackView.getCursor();
     setMultitrackMode (true);
-    addClip (std::move (data), name, -1, at);
+    addClip (std::move (clip), -1);
 }
 
 void MainComponent::deleteSelectedClip()
@@ -377,7 +398,9 @@ void MainComponent::updateMultitrackLcd()
 
 void MainComponent::updateMultitrackStatus (juce::StringArray& sections)
 {
-    sections.add (engine.isPlaying() ? (loopOn ? "Playing mix (loop)" : "Playing mix") : "Multitrack");
+    sections.add (engine.isPlaying() ? (loopOn ? "Playing mix (loop)" : "Playing mix") : juce::String ("Multitrack"));
+    if (sessionFile != juce::File())
+        sections.add (sessionFile.getFileNameWithoutExtension() + (isSessionModified() ? " *" : ""));
 
     const auto trackCount = (int) session.tracks.size();
     sections.add (juce::String (trackCount) + (trackCount == 1 ? " track" : " tracks"));
@@ -393,5 +416,120 @@ void MainComponent::updateMultitrackStatus (juce::StringArray& sections)
                                            ? formatLufs (shortTerm) + " LUFS"
                                            : juce::String::fromUTF8 ("\xe2\x80\x93")));
     }
+}
+
+// --- Session files -------------------------------------------------------------------
+
+bool MainComponent::isSessionModified() const
+{
+    return session.hasClips() && sessionVersion != sessionSavedVersion;
+}
+
+void MainComponent::openSession (const juce::File& file)
+{
+    juce::Component::SafePointer<MainComponent> safeThis (this);
+    auto* cancelFlag = &shuttingDown;
+    statusBar.setSections ({ "Opening " + file.getFileName() + "..." });
+
+    loader.addJob ([file, safeThis, cancelFlag]
+    {
+        auto loaded = std::make_shared<LoadedSession> (loadSessionFile (file, [cancelFlag] { return cancelFlag->load(); }));
+        if (cancelFlag->load())
+            return;
+
+        juce::MessageManager::callAsync ([file, safeThis, loaded]
+        {
+            auto* self = safeThis.getComponent();
+            if (self == nullptr)
+                return;
+
+            if (loaded->error.isNotEmpty())
+            {
+                self->showEditError (loaded->error);
+                self->updateStatus();
+                return;
+            }
+
+            if (self->engine.isPlaying())
+                self->stopPlayback();
+
+            self->pushSessionUndo ("Open Session");
+            self->session = std::move (loaded->session);
+            self->sessionFile = file;
+            self->sessionSavedVersion = self->sessionVersion;
+            self->appProperties.getUserSettings()->setValue ("lastFolder", file.getParentDirectory().getFullPathName());
+
+            self->multitrackView.selectClip ({});
+            self->multitrackView.setCursor (0.0);
+            self->setMultitrackMode (true);
+            self->multitrackView.sessionChanged();
+            self->multitrackView.zoomToFit();
+            self->sessionEdited();
+
+            if (! loaded->missing.isEmpty())
+                self->showEditError ("Some audio files in " + file.getFileName() + " couldn't be found or read, "
+                                     "so their clips were left out:\n\n" + loaded->missing.joinIntoString ("\n"));
+        });
+    });
+}
+
+void MainComponent::saveSession (bool askForName, std::function<void (bool)> onDone)
+{
+    if (! session.hasClips())
+    {
+        if (onDone) onDone (false);
+        return;
+    }
+
+    auto write = [this, onDone] (juce::File target)
+    {
+        juce::String error;
+        {
+            juce::MouseCursor::showWaitCursor();
+            const juce::ScopeGuard hideWait { [] { juce::MouseCursor::hideWaitCursor(); } };
+            error = saveSessionFile (session, target);
+        }
+
+        if (error.isNotEmpty())
+        {
+            showEditError ("Couldn't save the session.\n\n" + error);
+            if (onDone) onDone (false);
+            return;
+        }
+
+        sessionFile = target;
+        sessionSavedVersion = sessionVersion;
+        commands.commandStatusChanged();
+        updateStatus();
+        refreshUpdateBar();
+        if (onDone) onDone (true);
+    };
+
+    if (! askForName && sessionFile != juce::File())
+    {
+        write (sessionFile);
+        return;
+    }
+
+    const auto lastFolder = appProperties.getUserSettings()->getValue ("lastFolder");
+    const auto suggested = sessionFile != juce::File()
+                               ? sessionFile
+                               : (lastFolder.isNotEmpty() ? juce::File (lastFolder) : juce::File::getSpecialLocation (juce::File::userMusicDirectory))
+                                     .getChildFile ("Session" + juce::String (sessionExtension));
+
+    chooser = std::make_unique<juce::FileChooser> ("Save multitrack session", suggested, "*" + juce::String (sessionExtension));
+    juce::Component::SafePointer<MainComponent> safeThis (this);
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                              | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [safeThis, write, onDone] (const juce::FileChooser& fc)
+    {
+        auto target = fc.getResult();
+        if (safeThis.getComponent() == nullptr || target == juce::File())
+        {
+            if (onDone) onDone (false);
+            return;
+        }
+        write (target.withFileExtension (sessionExtension));
+    });
 }
 } // namespace pointwave

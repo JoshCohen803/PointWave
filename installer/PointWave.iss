@@ -34,6 +34,7 @@ OutputBaseFilename=PointWave-{#AppVersion}-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=..\resources\icon.ico
 UninstallDisplayIcon={app}\PointWave.exe
 CloseApplications=yes
 RestartApplications=no

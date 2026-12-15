@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.24)
 # The ONE version number for PointWave. The app, the installer and the git
 # tag (vX.Y.Z) all come from this. See RELEASING.md.
 # ---------------------------------------------------------------------------
-project(PointWave VERSION 5.1.0 LANGUAGES C CXX)
+project(PointWave VERSION 6.0.0 LANGUAGES C CXX)
 
 # GitHub "owner/repo" the in-app updater checks for new releases.
 set(POINTWAVE_GITHUB_REPO "JoshCohen803/PointWave")
@@ -31,6 +31,8 @@ FetchContent_MakeAvailable(JUCE)
 juce_add_gui_app(PointWave
     PRODUCT_NAME "PointWave"
     COMPANY_NAME "PointWave"
+    ICON_BIG     "${CMAKE_CURRENT_SOURCE_DIR}/resources/icon.png"
+    ICON_SMALL   "${CMAKE_CURRENT_SOURCE_DIR}/resources/icon.png"
     VERSION      "${PROJECT_VERSION}")
 
 target_sources(PointWave PRIVATE

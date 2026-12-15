@@ -1,11 +1,13 @@
 #pragma once
 
 #include "audio/AudioDocument.h"
+#include "ui/IconButton.h"
 #include "ui/Theme.h"
 
 namespace pointwave
 {
-// "Opened Files" sidebar: one row per open file, click to switch.
+// "Files" sidebar card: one row per open file with a little picture of its waveform.
+// Click to switch files, drag a row onto the multitrack view to add it there.
 class FileList final : public juce::Component,
                        private juce::ListBoxModel
 {
@@ -13,6 +15,7 @@ public:
     FileList (const std::vector<std::shared_ptr<AudioDocument>>& documents);
 
     std::function<void (int)> onSelect;
+    std::function<void()> onAdd;
 
     void setActiveIndex (int index);
     void refresh();
@@ -28,6 +31,7 @@ private:
 
     const std::vector<std::shared_ptr<AudioDocument>>& docs;
     juce::ListBox list;
+    IconButton add { "Open files (Ctrl+O)", Icon::plus };
     bool updating = false;
 };
 } // namespace pointwave

@@ -1,6 +1,6 @@
 # PointWave
 
-A Windows audio editor for radio production, modelled on ocenaudio.
+A Windows audio editor for radio production.
 
 **Download:** the latest installer is on the [Releases page](https://github.com/JoshCohen803/PointWave/releases/latest). PointWave checks for updates by itself and can install them in one click (Help > Check for Updates, or Settings > Updates).
 
@@ -15,7 +15,7 @@ A Windows audio editor for radio production, modelled on ocenaudio.
 - Save to WAV (16-bit, 24-bit or 32-bit float) or FLAC. MP3s open fine but are saved as WAV or FLAC; MP3 export isn't available yet. Saving writes a temporary file first, so a failed save never damages the original. PointWave asks before closing a file with unsaved changes.
 - VST3 plug-ins: Settings > Plug-ins (or Effects > VST3 Plug-ins > Find Plug-ins...) scans for installed VST3 effects. They then appear under Effects > VST3 Plug-ins, grouped by maker. Each one opens in its own window with Preview (live, through the plug-in), Apply and Cancel. Plug-in settings are remembered, and applying a plug-in can be undone like any other effect.
 - Multitrack (the Multitrack button, or Ctrl+3): drag files from Opened Files or Explorer onto the tracks, or use File > Send to Multitrack (Ctrl+Shift+M) to add the current file, or just its selection, as a new track. Drag clips to move them along a track or onto another one. They snap to other clips, to the cursor and to the start; hold Alt to move freely. Each track has mute, solo, volume and pan. Changes are heard straight away, even during playback. File > Export Mixdown (Ctrl+Shift+E) mixes the session into a new stereo file in Opened Files, ready to edit and save. Multitrack changes can be undone. File > Save Session keeps the session in a .pwsession file that refers to your audio files. Audio that exists only in PointWave (an unsaved edit, a mixdown) is saved into a "<session> Audio" folder beside it. Open it again with File > Open Session, File > Open, or by dropping it on the window.
-- Light and dark theme, and a choice of audio output device (Settings).
+- A modern dark interface (with a light theme), an interface size setting (100–150%) and a choice of audio output device (Settings).
 
 Not yet: MP3 export and the cart player.
 

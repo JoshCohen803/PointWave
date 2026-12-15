@@ -5,7 +5,7 @@ namespace pointwave
 {
 namespace
 {
-constexpr int rulerHeight = 22, scrollSize = 14;
+constexpr int rulerHeight = 28, scrollSize = 12;
 constexpr float snapPixels = 8.0f;
 
 juce::String gainText (double db)
@@ -32,7 +32,7 @@ public:
     TrackHeader (MultitrackView& ownerView, int trackIndex) : owner (ownerView), index (trackIndex)
     {
         name.setEditable (false, true, false);
-        name.setFont (theme::uiFont (13.0f, true));
+        name.setFont (theme::semiboldFont (14.5f));
         name.setTooltip ("Double-click to rename");
         name.onTextChange = [this]
         {
@@ -137,34 +137,38 @@ public:
         g.setColour (theme::border);
         g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
 
+        // Track colour tab
+        g.setColour (theme::trackColour (index));
+        g.fillRoundedRectangle (juce::Rectangle<float> (0.0f, 8.0f, 4.0f, (float) getHeight() - 17.0f), 2.0f);
+
         g.setColour (theme::textDim);
-        g.setFont (theme::uiFont (11.0f));
-        auto r = getLocalBounds().reduced (8, 6);
-        r.removeFromTop (22);
+        g.setFont (theme::uiFont (12.0f));
+        auto r = getLocalBounds().reduced (12, 8).withTrimmedLeft (2);
+        r.removeFromTop (24);
         auto row = r.removeFromTop (26);
         row.removeFromLeft (2 * 28 + 4 + 10);
-        g.drawText ("Pan " + panText (track().pan), row.removeFromLeft (44), juce::Justification::centredLeft);
+        g.drawText ("Pan " + panText (track().pan), row.removeFromLeft (50), juce::Justification::centredLeft);
         r.removeFromTop (4);
-        g.drawText ("Vol", r.removeFromTop (26).removeFromLeft (26), juce::Justification::centredLeft);
+        g.drawText ("Vol", r.removeFromTop (26).removeFromLeft (28), juce::Justification::centredLeft);
     }
 
     void resized() override
     {
-        auto r = getLocalBounds().reduced (8, 6);
-        auto top = r.removeFromTop (22);
-        remove.setBounds (top.removeFromRight (22));
+        auto r = getLocalBounds().reduced (12, 8).withTrimmedLeft (2);
+        auto top = r.removeFromTop (24);
+        remove.setBounds (top.removeFromRight (24));
         name.setBounds (top.withTrimmedLeft (-4));
 
         auto row = r.removeFromTop (26);
         mute.setBounds (row.removeFromLeft (28).reduced (0, 2));
         row.removeFromLeft (4);
         solo.setBounds (row.removeFromLeft (28).reduced (0, 2));
-        row.removeFromLeft (10 + 44);
+        row.removeFromLeft (10 + 50);
         pan.setBounds (row);
 
         r.removeFromTop (4);
         auto volRow = r.removeFromTop (26);
-        volRow.removeFromLeft (26);
+        volRow.removeFromLeft (28);
         volume.setBounds (volRow);
     }
 
@@ -315,7 +319,7 @@ void MultitrackView::layoutHeaders()
         headers[(size_t) i]->setBounds (0, i * trackHeight - scrollY, headerArea.getWidth(), trackHeight);
 
     const int addY = (int) headers.size() * trackHeight - scrollY;
-    addTrack.setBounds (juce::Rectangle<int> (0, addY, headerArea.getWidth(), addRowHeight).reduced (8, 5));
+    addTrack.setBounds (juce::Rectangle<int> (0, addY, headerArea.getWidth(), addRowHeight).reduced (12, 7));
 }
 
 // --- Geometry ------------------------------------------------------------------------
@@ -760,7 +764,7 @@ void MultitrackView::paint (juce::Graphics& g)
     g.fillAll (theme::panelBg);
 
     // Header column background (below the headers) and its edge.
-    g.setColour (theme::windowBg);
+    g.setColour (theme::panelBg);
     g.fillRect (headerArea);
     g.setColour (theme::border);
     g.drawVerticalLine (headerArea.getRight() - 1, (float) headerArea.getY(), (float) getHeight());
@@ -768,7 +772,16 @@ void MultitrackView::paint (juce::Graphics& g)
     {
         const juce::Graphics::ScopedSaveState state (g);
         g.reduceClipRegion (lanesArea);
-        g.fillAll (theme::isDark() ? juce::Colour (0xff1b1b1b) : juce::Colour (0xffe9e9e9));
+        g.fillAll (theme::waveBg);
+
+        // Soft vertical grid at the ruler's major ticks.
+        {
+            const auto step = rulerStep();
+            g.setColour (theme::grid);
+            const auto endSeconds = viewStart + secondsPerPixel * lanesArea.getWidth();
+            for (auto k = (juce::int64) std::floor (viewStart / step); (double) k * step <= endSeconds; ++k)
+                g.fillRect (xForSeconds ((double) k * step), (float) lanesArea.getY(), 1.0f, (float) lanesArea.getHeight());
+        }
 
         for (int t = 0; t < (int) session.tracks.size(); ++t)
         {
@@ -776,14 +789,17 @@ void MultitrackView::paint (juce::Graphics& g)
             if (! lane.intersects (lanesArea))
                 continue;
 
-            g.setColour (t == selectedTrack ? theme::rowSelected.withAlpha (0.35f) : theme::panelBg);
-            g.fillRect (lane);
+            if (t == selectedTrack)
+            {
+                g.setColour (theme::trackColour (t).withAlpha (0.06f));
+                g.fillRect (lane);
+            }
             g.setColour (theme::border);
             g.drawHorizontalLine (lane.getBottom() - 1, (float) lane.getX(), (float) lane.getRight());
 
             const auto& track = session.tracks[(size_t) t];
             for (int c = 0; c < (int) track.clips.size(); ++c)
-                paintClip (g, track, track.clips[(size_t) c], lane, ClipRef { t, c } == selected);
+                paintClip (g, t, track, track.clips[(size_t) c], lane, ClipRef { t, c } == selected);
         }
 
         // Drop indicator
@@ -793,8 +809,8 @@ void MultitrackView::paint (juce::Graphics& g)
             auto lane = dropTrack >= 0 && dropTrack < (int) session.tracks.size()
                             ? laneBounds (dropTrack)
                             : laneBounds ((int) session.tracks.size()).withHeight (addRowHeight);
-            g.setColour (theme::accent.withAlpha (0.25f));
-            g.fillRect (lane.withLeft ((int) x));
+            g.setColour (theme::accent.withAlpha (0.18f));
+            g.fillRoundedRectangle (lane.withLeft ((int) x).toFloat().reduced (0.0f, 4.0f), theme::radius);
             g.setColour (theme::accent);
             g.fillRect (x - 1.0f, (float) lane.getY(), 2.0f, (float) lane.getHeight());
         }
@@ -802,14 +818,17 @@ void MultitrackView::paint (juce::Graphics& g)
         // Cursor and playhead
         const float top = (float) lanesArea.getY(), bottom = (float) lanesArea.getBottom();
         const auto cx = xForSeconds (cursor);
-        g.setColour (theme::isDark() ? juce::Colours::white.withAlpha (0.8f) : juce::Colours::black.withAlpha (0.7f));
-        for (float y = top; y < bottom; y += 6.0f)
-            g.fillRect (cx, y, 1.0f, 3.0f);
+        g.setColour (theme::cursor);
+        for (float y = top; y < bottom; y += 7.0f)
+            g.fillRect (cx, y, 1.0f, 4.0f);
 
         if (playhead >= 0.0)
         {
-            g.setColour (theme::isDark() ? theme::playhead : juce::Colour (0xff202020));
-            g.fillRect (xForSeconds (playhead), top, 1.5f, bottom - top);
+            const auto x = xForSeconds (playhead);
+            g.setColour (theme::playhead.withAlpha (0.25f));
+            g.fillRect (x - 2.0f, top, 5.0f, bottom - top);
+            g.setColour (theme::playhead);
+            g.fillRect (x - 0.5f, top, 2.0f, bottom - top);
         }
     }
 
@@ -819,33 +838,40 @@ void MultitrackView::paint (juce::Graphics& g)
         paintEmpty (g);
 }
 
-void MultitrackView::paintClip (juce::Graphics& g, const Track& track, const Clip& clip, juce::Rectangle<int> lane, bool isSelected)
+void MultitrackView::paintClip (juce::Graphics& g, int trackIndex, const Track& track, const Clip& clip,
+                                juce::Rectangle<int> lane, bool isSelected)
 {
     const auto x0 = xForSeconds (clip.start), x1 = xForSeconds (clip.end());
     if (x1 < (float) lanesArea.getX() || x0 > (float) lanesArea.getRight() || clip.data == nullptr)
         return;
 
-    const auto box = juce::Rectangle<float> (x0, (float) lane.getY() + 3.0f, juce::jmax (2.0f, x1 - x0), (float) lane.getHeight() - 7.0f);
+    const auto box = juce::Rectangle<float> (x0, (float) lane.getY() + 5.0f, juce::jmax (3.0f, x1 - x0), (float) lane.getHeight() - 11.0f);
     const bool anySolo = std::any_of (session.tracks.begin(), session.tracks.end(), [] (const Track& t) { return t.solo; });
     const bool silent = track.mute || (anySolo && ! track.solo);
     const float alpha = silent ? 0.35f : 1.0f;
+    const auto colour = theme::trackColour (trackIndex);
+    const float corner = 6.0f;
 
-    g.setColour ((isSelected ? theme::waveBgSel : theme::waveBg).withMultipliedAlpha (alpha));
+    const juce::Graphics::ScopedSaveState state (g);
+    juce::Path shape;
+    shape.addRoundedRectangle (box, corner);
+    g.reduceClipRegion (shape);
+
+    // Body and title strip
+    g.setColour (colour.withAlpha ((isSelected ? 0.30f : 0.18f) * alpha));
     g.fillRect (box);
-
-    // Title strip
-    const auto title = box.withHeight (15.0f);
-    g.setColour (juce::Colours::black.withAlpha (0.25f * alpha));
+    const auto title = box.withHeight (20.0f);
+    g.setColour (colour.withAlpha ((isSelected ? 0.95f : 0.75f) * alpha));
     g.fillRect (title);
 
     // Waveform (both channels folded together), drawn at the track's volume.
-    const auto body = box.withTrimmedTop (16.0f).reduced (0.0f, 2.0f);
+    const auto body = box.withTrimmedTop (21.0f).reduced (0.0f, 3.0f);
     const auto& data = *clip.data;
     const float gain = track.gainDb <= Track::minGainDb ? 0.0f : juce::Decibels::decibelsToGain (track.gainDb);
     const auto mid = body.getCentreY();
     const auto halfHeight = body.getHeight() * 0.5f;
 
-    g.setColour ((isSelected ? theme::waveSel : theme::wave).withMultipliedAlpha (alpha));
+    juce::Path columns;
     const int px0 = juce::jmax ((int) std::floor (box.getX()), lanesArea.getX());
     const int px1 = juce::jmin ((int) std::ceil (box.getRight()), lanesArea.getRight());
     for (int px = px0; px < px1; ++px)
@@ -866,16 +892,32 @@ void MultitrackView::paintClip (juce::Graphics& g, const Track& track, const Cli
         }
         const auto top = mid - juce::jlimit (-1.0f, 1.0f, mm.hi * gain) * halfHeight;
         const auto bottom = mid - juce::jlimit (-1.0f, 1.0f, mm.lo * gain) * halfHeight;
-        g.fillRect ((float) px, top, 1.0f, juce::jmax (1.0f, bottom - top));
+        columns.addRectangle ((float) px, top, 1.6f, juce::jmax (1.0f, bottom - top));
     }
+    const auto waveColour = theme::isDark() ? colour.brighter (0.35f) : colour.darker (0.15f);
+    juce::ColourGradient grad (waveColour.withMultipliedAlpha (0.8f * alpha), 0.0f, body.getY(),
+                               waveColour.withMultipliedAlpha (0.8f * alpha), 0.0f, body.getBottom(), false);
+    grad.addColour (0.5, waveColour.brighter (0.4f).withMultipliedAlpha (alpha));
+    g.setGradientFill (grad);
+    g.fillPath (columns);
 
-    g.setColour (juce::Colours::white.withAlpha (0.9f * alpha));
-    g.setFont (theme::uiFont (11.5f));
-    const auto textArea = title.withLeft (juce::jmax (title.getX(), (float) lanesArea.getX())).reduced (4.0f, 0.0f);
+    g.setColour (juce::Colours::white.withAlpha (0.95f * alpha));
+    g.setFont (theme::semiboldFont (12.5f));
+    const auto textArea = title.withLeft (juce::jmax (title.getX(), (float) lanesArea.getX())).reduced (8.0f, 0.0f);
     g.drawText (clip.name, textArea, juce::Justification::centredLeft, true);
 
-    g.setColour (isSelected ? theme::accent : juce::Colours::black.withAlpha (0.35f));
-    g.drawRect (box, isSelected ? 2.0f : 1.0f);
+    g.setColour (isSelected ? theme::text : colour.withAlpha (0.6f * alpha));
+    g.drawRoundedRectangle (box.reduced (isSelected ? 1.0f : 0.5f), corner, isSelected ? 2.0f : 1.0f);
+}
+
+double MultitrackView::rulerStep() const
+{
+    const auto pxPerSecond = 1.0 / secondsPerPixel;
+    static constexpr double steps[] = { 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600 };
+    for (auto s : steps)
+        if (s * pxPerSecond >= 110.0)
+            return s;
+    return steps[std::size (steps) - 1];
 }
 
 void MultitrackView::paintRuler (juce::Graphics& g)
@@ -887,30 +929,27 @@ void MultitrackView::paintRuler (juce::Graphics& g)
     g.drawHorizontalLine (area.getY(), 0.0f, (float) getWidth());
 
     const auto pxPerSecond = 1.0 / secondsPerPixel;
-    static constexpr double steps[] = { 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600 };
-    double step = steps[std::size (steps) - 1];
-    for (auto s : steps)
-        if (s * pxPerSecond >= 90.0) { step = s; break; }
-
+    const double step = rulerStep();
     const int decimals = step < 0.1 ? 2 : step < 1.0 ? 1 : 0;
-    const int minorDivisions = (step / 5.0) * pxPerSecond >= 8.0 ? 5 : 2;
+    const int minorDivisions = (step / 5.0) * pxPerSecond >= 10.0 ? 5 : 2;
 
     const juce::Graphics::ScopedSaveState state (g);
     g.reduceClipRegion (area);
-    g.setFont (theme::uiFont (10.5f));
+    g.setFont (theme::uiFont (12.0f));
 
     const auto endSeconds = viewStart + secondsPerPixel * lanesArea.getWidth();
     for (auto k = (juce::int64) std::floor (viewStart / step); (double) k * step <= endSeconds + step; ++k)
     {
         const auto t = (double) k * step;
         const auto x = xForSeconds (t);
-        g.setColour (theme::textDim);
-        g.fillRect (x, (float) area.getY() + 1.0f, 1.0f, 7.0f);
+        g.setColour (theme::textDim.withAlpha (0.6f));
+        g.fillRect (x, (float) area.getY() + 1.0f, 1.0f, 8.0f);
+        g.setColour (theme::gridStrong);
         for (int m = 1; m < minorDivisions; ++m)
-            g.fillRect (xForSeconds (t + step * m / minorDivisions), (float) area.getY() + 1.0f, 1.0f, 3.0f);
+            g.fillRect (xForSeconds (t + step * m / minorDivisions), (float) area.getY() + 1.0f, 1.0f, 4.0f);
 
-        g.setColour (theme::text);
-        g.drawText (formatTimeShort (t, decimals), juce::roundToInt (x) + 3, area.getY() + 3, 80, area.getHeight() - 3,
+        g.setColour (theme::textDim);
+        g.drawText (formatTimeShort (t, decimals), juce::roundToInt (x) + 4, area.getY() + 2, 90, area.getHeight() - 2,
                     juce::Justification::centredLeft);
     }
 }
@@ -918,15 +957,31 @@ void MultitrackView::paintRuler (juce::Graphics& g)
 void MultitrackView::paintEmpty (juce::Graphics& g)
 {
     auto area = lanesArea.withTrimmedTop ((int) session.tracks.size() * trackHeight - scrollY + addRowHeight);
-    if (area.getHeight() < 60)
+    if (area.getHeight() < 120)
         area = lanesArea;
+
+    auto text = area.reduced (24).withSizeKeepingCentre (juce::jmin (620, area.getWidth() - 48), 110);
+    g.setColour (theme::text);
+    g.setFont (theme::semiboldFont (20.0f));
+    g.drawText ("Build a mix", text.removeFromTop (34), juce::Justification::centred, true);
     g.setColour (theme::textDim);
-    g.setFont (theme::uiFont (14.0f));
-    g.drawFittedText ("Drag files here from Opened Files or from Explorer.\n"
-                      "Each file becomes a clip; drag clips to move them, Delete removes the selected clip.\n"
-                      "File > Export Mixdown turns the session into a new file you can edit and save.",
-                      area.reduced (20), juce::Justification::centred, 4);
+    g.setFont (theme::uiFont (14.5f));
+    g.drawFittedText ("Drag files here from the Files list or from Explorer. Each file becomes a clip you can move;\n"
+                      "Delete removes the selected clip. File > Export Mixdown makes a new file you can edit and save.",
+                      text, juce::Justification::centredTop, 3);
 }
 
-void MultitrackView::paintOverChildren (juce::Graphics&) {}
+void MultitrackView::paintOverChildren (juce::Graphics& g)
+{
+    // Round the card's corners: mask them with the window colour, then draw the outline.
+    const auto bounds = getLocalBounds().toFloat();
+    juce::Path corners;
+    corners.addRectangle (bounds.expanded (1.0f));
+    corners.addRoundedRectangle (bounds, theme::radiusLarge);
+    corners.setUsingNonZeroWinding (false);
+    g.setColour (theme::windowBg);
+    g.fillPath (corners);
+    g.setColour (theme::border);
+    g.drawRoundedRectangle (bounds.reduced (0.5f), theme::radiusLarge, 1.0f);
+}
 } // namespace pointwave

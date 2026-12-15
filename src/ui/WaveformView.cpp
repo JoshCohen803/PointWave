@@ -5,10 +5,10 @@ namespace pointwave
 {
 namespace
 {
-constexpr int overviewHeight = 36;
-constexpr int rulerHeight = 20;
-constexpr int scrollHeight = 14;
-constexpr int dbScaleWidth = 38;
+constexpr int overviewHeight = 48;
+constexpr int rulerHeight = 26;
+constexpr int scrollHeight = 12;
+constexpr int dbScaleWidth = 46;
 constexpr double minSamplesPerPixel = 0.02;
 
 struct DbMark
@@ -61,8 +61,9 @@ void WaveformView::resized()
 {
     auto r = getLocalBounds();
     overviewArea = r.removeFromTop (overviewHeight);
-    r.removeFromTop (2);
-    scrollBar.setBounds (r.removeFromBottom (scrollHeight).withTrimmedRight (dbScaleWidth));
+    r.removeFromTop (10);
+    scrollBar.setBounds (r.removeFromBottom (scrollHeight).withTrimmedRight (dbScaleWidth).reduced (6, 0));
+    r.removeFromBottom (4);
     rulerArea = r.removeFromBottom (rulerHeight);
     dbArea = r.removeFromRight (dbScaleWidth);
     wavesArea = r;
@@ -74,7 +75,7 @@ void WaveformView::resized()
 juce::Rectangle<int> WaveformView::laneBounds (int channel) const
 {
     const int numChannels = doc != nullptr && doc->isReady() ? juce::jmax (1, doc->data->numChannels) : 1;
-    const int gap = 1;
+    const int gap = 2;
     const int laneH = (wavesArea.getHeight() - gap * (numChannels - 1)) / numChannels;
     return { wavesArea.getX(), wavesArea.getY() + channel * (laneH + gap), wavesArea.getWidth(), laneH };
 }
@@ -272,19 +273,33 @@ void WaveformView::paint (juce::Graphics& g)
     }
 
     paintOverview (g);
-    for (int ch = 0; ch < doc->data->numChannels; ++ch)
-    {
-        if (spectrogram)
-            paintSpectrogramLane (g, ch, laneBounds (ch));
-        else
-            paintLane (g, ch, laneBounds (ch));
-    }
 
-    if (spectrogram)
-        paintFrequencyScale (g, dbArea);
-    else
-        paintDbScale (g, dbArea);
-    paintRuler (g);
+    // Lanes, scale and ruler sit together in one rounded card.
+    const auto card = wavesArea.getUnion (dbArea).getUnion (rulerArea).toFloat();
+    {
+        const juce::Graphics::ScopedSaveState state (g);
+        juce::Path shape;
+        shape.addRoundedRectangle (card, theme::radiusLarge);
+        g.reduceClipRegion (shape);
+        g.setColour (theme::panelBg);
+        g.fillRect (card);
+
+        for (int ch = 0; ch < doc->data->numChannels; ++ch)
+        {
+            if (spectrogram)
+                paintSpectrogramLane (g, ch, laneBounds (ch));
+            else
+                paintLane (g, ch, laneBounds (ch));
+        }
+
+        if (spectrogram)
+            paintFrequencyScale (g, dbArea);
+        else
+            paintDbScale (g, dbArea);
+        paintRuler (g);
+    }
+    g.setColour (theme::border);
+    g.drawRoundedRectangle (card.reduced (0.5f), theme::radiusLarge, 1.0f);
 }
 
 // --- Spectrogram ---------------------------------------------------------------------
@@ -354,7 +369,7 @@ void WaveformView::paintFrequencyScale (juce::Graphics& g, juce::Rectangle<int> 
     g.fillRect (area);
     g.setColour (theme::border);
     g.drawVerticalLine (area.getX(), (float) area.getY(), (float) area.getBottom());
-    g.setFont (theme::uiFont (10.0f));
+    g.setFont (theme::uiFont (11.5f));
 
     const auto sr = doc->getSampleRate();
     static constexpr double marks[] = { 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000 };
@@ -392,37 +407,65 @@ void WaveformView::paintFrequencyScale (juce::Graphics& g, juce::Rectangle<int> 
 
 void WaveformView::paintEmpty (juce::Graphics& g)
 {
-    g.setColour (theme::overviewBg);
-    g.fillRect (overviewArea);
+    const auto card = wavesArea.getUnion (dbArea).getUnion (rulerArea).withTop (overviewArea.getY()).toFloat();
     g.setColour (theme::waveBg);
-    g.fillRect (wavesArea);
+    g.fillRoundedRectangle (card, theme::radiusLarge);
+    g.setColour (theme::border);
+    g.drawRoundedRectangle (card.reduced (0.5f), theme::radiusLarge, 1.0f);
 
-    juce::String message = "Drop WAV or MP3 files here, or press Ctrl+O to open";
+    juce::String title = "Drop audio here";
+    juce::String detail = "WAV or MP3  \xc2\xb7  or press Ctrl+O to open";
     if (doc != nullptr && doc->error.isNotEmpty())
-        message = "Couldn't open " + doc->file.getFileName() + ": " + doc->error;
+    {
+        title = "Couldn't open " + doc->file.getFileName();
+        detail = doc->error;
+    }
     else if (doc != nullptr)
-        message = "Loading " + doc->file.getFileName() + "...  "
-                + juce::String (juce::roundToInt (doc->loadProgress.load() * 100.0f)) + "%";
+    {
+        title = "Loading " + doc->file.getFileName();
+        detail = juce::String (juce::roundToInt (doc->loadProgress.load() * 100.0f)) + "%";
+    }
 
-    g.setColour (juce::Colours::white.withAlpha (0.7f));
+    auto centre = card.toNearestInt().withSizeKeepingCentre (juce::jmin (640, card.toNearestInt().getWidth() - 40), 70);
+
+    // Dashed drop zone outline
+    const auto zone = card.reduced (24.0f);
+    juce::Path outline;
+    outline.addRoundedRectangle (zone, theme::radiusLarge);
+    juce::Path dashed;
+    const float dashes[] = { 8.0f, 6.0f };
+    juce::PathStrokeType (1.5f).createDashedStroke (dashed, outline, dashes, 2);
+    g.setColour (theme::textDim.withAlpha (0.35f));
+    g.fillPath (dashed);
+
+    g.setColour (theme::text);
+    g.setFont (theme::semiboldFont (22.0f));
+    g.drawText (title, centre.removeFromTop (36), juce::Justification::centred, true);
+    g.setColour (theme::textDim);
     g.setFont (theme::uiFont (15.0f));
-    g.drawText (message, wavesArea.reduced (20), juce::Justification::centred, true);
+    g.drawText (detail, centre, juce::Justification::centred, true);
 }
 
 void WaveformView::paintOverview (juce::Graphics& g)
 {
     const auto& data = *doc->data;
     const auto area = overviewArea;
+    const auto areaF = area.toFloat();
     const auto n = (double) data.numSamples;
+
+    const juce::Graphics::ScopedSaveState state (g);
+    juce::Path shape;
+    shape.addRoundedRectangle (areaF, theme::radius);
+    g.reduceClipRegion (shape);
 
     g.setColour (theme::overviewBg);
     g.fillRect (area);
 
     const auto cy = (float) area.getCentreY();
-    const auto half = (float) area.getHeight() * 0.5f - 2.0f;
+    const auto half = (float) area.getHeight() * 0.5f - 4.0f;
     const auto clip = g.getClipBounds().getIntersection (area);
 
-    g.setColour (theme::wave.withAlpha (0.85f));
+    juce::Path columns;
     for (int x = clip.getX(); x < clip.getRight(); ++x)
     {
         const auto s0 = (juce::int64) ((double) (x - area.getX()) / area.getWidth() * n);
@@ -438,24 +481,35 @@ void WaveformView::paintOverview (juce::Graphics& g)
         if (mm.hi < mm.lo)
             continue;
         const auto y1 = cy - mm.hi * half, y2 = cy - mm.lo * half;
-        g.fillRect ((float) x, y1, 1.0f, juce::jmax (1.0f, y2 - y1));
+        columns.addRectangle ((float) x, y1, 1.6f, juce::jmax (1.0f, y2 - y1));
     }
+    auto grad = theme::waveGradient (cy, half, false);
+    grad.multiplyOpacity (0.75f);
+    g.setGradientFill (grad);
+    g.fillPath (columns);
 
-    // Visible range: darken everything outside it.
+    // Visible range: dim everything outside it and outline the window.
     const auto vx1 = (float) area.getX() + (float) (doc->viewStart / n) * (float) area.getWidth();
     const auto vx2 = (float) area.getX() + (float) ((doc->viewStart + visibleSamples()) / n) * (float) area.getWidth();
-    g.setColour (juce::Colours::black.withAlpha (0.35f));
-    g.fillRect (juce::Rectangle<float> ((float) area.getX(), (float) area.getY(), vx1 - (float) area.getX(), (float) area.getHeight()));
-    g.fillRect (juce::Rectangle<float> (vx2, (float) area.getY(), (float) area.getRight() - vx2, (float) area.getHeight()));
-    g.setColour (juce::Colours::white.withAlpha (0.8f));
-    g.drawRect (juce::Rectangle<float> (vx1, (float) area.getY(), juce::jmax (2.0f, vx2 - vx1), (float) area.getHeight()), 1.0f);
+    g.setColour (theme::windowBg.withAlpha (0.55f));
+    g.fillRect (juce::Rectangle<float> (areaF.getX(), areaF.getY(), vx1 - areaF.getX(), areaF.getHeight()));
+    g.fillRect (juce::Rectangle<float> (vx2, areaF.getY(), areaF.getRight() - vx2, areaF.getHeight()));
+
+    const auto window = juce::Rectangle<float> (vx1, areaF.getY(), juce::jmax (6.0f, vx2 - vx1), areaF.getHeight()).reduced (1.0f);
+    g.setColour (theme::accent.withAlpha (0.10f));
+    g.fillRoundedRectangle (window, theme::radius - 1.0f);
+    g.setColour (theme::accent);
+    g.drawRoundedRectangle (window, theme::radius - 1.0f, 1.5f);
 
     if (playhead >= 0)
     {
         g.setColour (theme::playhead);
         g.fillRect ((float) area.getX() + (float) ((double) playhead / n) * (float) area.getWidth(),
-                    (float) area.getY(), 1.0f, (float) area.getHeight());
+                    (float) area.getY(), 1.5f, (float) area.getHeight());
     }
+
+    g.setColour (theme::border);
+    g.drawRoundedRectangle (areaF.reduced (0.5f), theme::radius, 1.0f);
 }
 
 void WaveformView::paintLane (juce::Graphics& g, int channel, juce::Rectangle<int> lane)
@@ -481,37 +535,45 @@ void WaveformView::paintLane (juce::Graphics& g, int channel, juce::Rectangle<in
     }
 
     const auto cy = (float) lane.getCentreY();
-    const auto half = (float) lane.getHeight() * 0.5f - 2.0f;
+    const auto half = (float) lane.getHeight() * 0.5f - 6.0f;
 
     // dB grid
-    g.setColour (juce::Colours::white.withAlpha (0.07f));
+    g.setColour (theme::grid);
     for (const auto& mark : dbMarks)
     {
         g.drawHorizontalLine (juce::roundToInt (cy - mark.gain * half), (float) lane.getX(), (float) lane.getRight());
         g.drawHorizontalLine (juce::roundToInt (cy + mark.gain * half), (float) lane.getX(), (float) lane.getRight());
     }
-    g.setColour (juce::Colours::white.withAlpha (0.22f));
+    g.setColour (theme::gridStrong);
     g.drawHorizontalLine (juce::roundToInt (cy), (float) lane.getX(), (float) lane.getRight());
 
     const auto clip = g.getClipBounds();
 
     if (spp >= 1.0)
     {
-        // Filled min/max column per pixel.
+        // Filled min/max column per pixel, drawn with a vertical gradient (bright core, deeper edges).
+        juce::Path normal, selected;
         for (int x = clip.getX(); x < clip.getRight(); ++x)
         {
             const auto s0 = doc->viewStart + (double) (x - wavesArea.getX()) * spp;
             if (s0 >= (double) n)
                 break;
+            if (s0 < 0.0)
+                continue;
             const auto a = (juce::int64) s0;
             const auto b = juce::jmax ((juce::int64) (s0 + spp), a + 1);
             const auto mm = data.getMinMax (channel, a, b);
 
             const bool inSel = hasSel && (float) x >= selX1 && (float) x < selX2;
-            g.setColour (inSel ? theme::waveSel : theme::wave);
-
             const auto y1 = cy - mm.hi * half, y2 = cy - mm.lo * half;
-            g.fillRect ((float) x, y1, 1.0f, juce::jmax (1.0f, y2 - y1));
+            (inSel ? selected : normal).addRectangle ((float) x, y1, 1.6f, juce::jmax (1.0f, y2 - y1));
+        }
+        g.setGradientFill (theme::waveGradient (cy, half, false));
+        g.fillPath (normal);
+        if (! selected.isEmpty())
+        {
+            g.setGradientFill (theme::waveGradient (cy, half, true));
+            g.fillPath (selected);
         }
     }
     else
@@ -529,11 +591,21 @@ void WaveformView::paintLane (juce::Graphics& g, int channel, juce::Rectangle<in
             else            path.lineTo (p);
         }
         g.setColour (theme::wave);
-        g.strokePath (path, juce::PathStrokeType (1.5f));
+        g.strokePath (path, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
         if (spp < 0.15)
+        {
+            g.setColour (theme::waveCore);
             for (auto s = first; s <= last; ++s)
-                g.fillEllipse (xForSample ((double) s) - 2.0f, cy - samples[s] * half - 2.0f, 4.0f, 4.0f);
+                g.fillEllipse (xForSample ((double) s) - 2.5f, cy - samples[s] * half - 2.5f, 5.0f, 5.0f);
+        }
+    }
+
+    if (hasSel)
+    {
+        g.setColour (theme::accent.withAlpha (0.9f));
+        g.fillRect (selX1 - 0.5f, (float) lane.getY(), 1.0f, (float) lane.getHeight());
+        g.fillRect (selX2 - 0.5f, (float) lane.getY(), 1.0f, (float) lane.getHeight());
     }
 
     paintLaneOverlays (g, channel, lane);
@@ -541,24 +613,37 @@ void WaveformView::paintLane (juce::Graphics& g, int channel, juce::Rectangle<in
 
 void WaveformView::paintLaneOverlays (juce::Graphics& g, int channel, juce::Rectangle<int> lane)
 {
-    // Channel label
-    auto label = juce::Rectangle<int> (lane.getX() + 4, lane.getY() + 4, 24, 15);
-    g.setColour (juce::Colours::black.withAlpha (0.35f));
-    g.fillRect (label);
-    g.setColour (juce::Colours::white.withAlpha (0.85f));
-    g.setFont (theme::uiFont (10.5f, true));
-    g.drawText ("#" + juce::String (channel), label, juce::Justification::centred);
+    // Channel pill: L / R for stereo, M for mono, a number otherwise.
+    const int numChannels = doc->data->numChannels;
+    juce::String name = numChannels == 1 ? "M" : numChannels == 2 ? (channel == 0 ? "L" : "R")
+                                                                  : juce::String (channel + 1);
+    const auto pill = juce::Rectangle<float> ((float) lane.getX() + 8.0f, (float) lane.getY() + 8.0f, 24.0f, 20.0f);
+    g.setColour (theme::panelBg.withAlpha (0.85f));
+    g.fillRoundedRectangle (pill, theme::radiusSmall);
+    g.setColour (theme::textDim);
+    g.setFont (theme::semiboldFont (12.0f));
+    g.drawText (name, pill, juce::Justification::centred);
 
     // Edit cursor (dashed) and playhead (solid).
     const auto cursorX = xForSample ((double) doc->cursor);
-    g.setColour (juce::Colours::white.withAlpha (0.9f));
-    for (float y = (float) lane.getY(); y < (float) lane.getBottom(); y += 6.0f)
-        g.fillRect (std::floor (cursorX), y, 1.0f, 3.0f);
+    g.setColour (theme::cursor);
+    for (float y = (float) lane.getY(); y < (float) lane.getBottom(); y += 7.0f)
+        g.fillRect (std::floor (cursorX), y, 1.0f, 4.0f);
 
     if (playhead >= 0)
     {
+        const auto x = xForSample ((double) playhead);
+        g.setColour (theme::playhead.withAlpha (0.25f));
+        g.fillRect (x - 2.0f, (float) lane.getY(), 5.0f, (float) lane.getHeight());
         g.setColour (theme::playhead);
-        g.fillRect (xForSample ((double) playhead) - 0.5f, (float) lane.getY(), 2.0f, (float) lane.getHeight());
+        g.fillRect (x - 0.5f, (float) lane.getY(), 2.0f, (float) lane.getHeight());
+
+        if (channel == 0)
+        {
+            juce::Path head;
+            head.addTriangle (x - 6.0f, (float) lane.getY(), x + 7.0f, (float) lane.getY(), x + 0.5f, (float) lane.getY() + 8.0f);
+            g.fillPath (head);
+        }
     }
 }
 
@@ -569,22 +654,22 @@ void WaveformView::paintDbScale (juce::Graphics& g, juce::Rectangle<int> area)
     g.setColour (theme::border);
     g.drawVerticalLine (area.getX(), (float) area.getY(), (float) area.getBottom());
 
-    g.setFont (theme::uiFont (10.0f));
+    g.setFont (theme::uiFont (11.5f));
 
     for (int ch = 0; ch < doc->data->numChannels; ++ch)
     {
         const auto lane = laneBounds (ch);
         const auto cy = (float) lane.getCentreY();
-        const auto half = (float) lane.getHeight() * 0.5f - 2.0f;
+        const auto half = (float) lane.getHeight() * 0.5f - 6.0f;
 
         auto drawMark = [&] (float y, const char* text)
         {
+            g.setColour (theme::gridStrong);
+            g.drawHorizontalLine (juce::roundToInt (y), (float) area.getX(), (float) area.getX() + 5.0f);
             g.setColour (theme::textDim);
-            g.drawHorizontalLine (juce::roundToInt (y), (float) area.getX(), (float) area.getX() + 4.0f);
-            g.setColour (theme::text);
             // Keep the label inside its own lane so neighbouring lanes' labels don't collide.
-            const auto textY = juce::jlimit (lane.getY(), lane.getBottom() - 12, juce::roundToInt (y) - 6);
-            g.drawText (text, area.getX() + 6, textY, area.getWidth() - 8, 12, juce::Justification::centredLeft);
+            const auto textY = juce::jlimit (lane.getY(), lane.getBottom() - 14, juce::roundToInt (y) - 7);
+            g.drawText (text, area.getX() + 8, textY, area.getWidth() - 12, 14, juce::Justification::centredLeft);
         };
 
         // Top half from +0 down, bottom half mirrored, skipping labels that would overlap.
@@ -592,14 +677,14 @@ void WaveformView::paintDbScale (juce::Graphics& g, juce::Rectangle<int> area)
         for (const auto& mark : dbMarks)
         {
             const auto y = cy - mark.gain * half;
-            if (y - lastY >= 11.0f) { drawMark (y, mark.label); lastY = y; }
+            if (y - lastY >= 14.0f) { drawMark (y, mark.label); lastY = y; }
         }
         drawMark (cy, "-inf");
         lastY = cy;
         for (auto it = std::rbegin (dbMarks); it != std::rend (dbMarks); ++it)
         {
             const auto y = cy + it->gain * half;
-            if (y - lastY >= 11.0f) { drawMark (y, it->label); lastY = y; }
+            if (y - lastY >= 14.0f) { drawMark (y, it->label); lastY = y; }
         }
 
         if (ch > 0)
@@ -614,9 +699,9 @@ void WaveformView::paintRuler (juce::Graphics& g)
 {
     const auto area = rulerArea;
     g.setColour (theme::panelBg);
-    g.fillRect (area.withRight (getWidth()));
+    g.fillRect (area.withRight (dbArea.getRight()));
     g.setColour (theme::border);
-    g.drawHorizontalLine (area.getY(), 0.0f, (float) getWidth());
+    g.drawHorizontalLine (area.getY(), (float) area.getX(), (float) dbArea.getRight());
 
     const auto sr = doc->getSampleRate();
     const auto pxPerSecond = sr / doc->samplesPerPixel;
@@ -625,14 +710,14 @@ void WaveformView::paintRuler (juce::Graphics& g)
                                         60, 120, 300, 600, 900, 1800, 3600 };
     double step = steps[std::size (steps) - 1];
     for (auto s : steps)
-        if (s * pxPerSecond >= 90.0) { step = s; break; }
+        if (s * pxPerSecond >= 110.0) { step = s; break; }
 
     const int decimals = step < 0.01 ? 3 : step < 0.1 ? 2 : step < 1.0 ? 1 : 0;
-    const int minorDivisions = (step / 5.0) * pxPerSecond >= 8.0 ? 5 : 2;
+    const int minorDivisions = (step / 5.0) * pxPerSecond >= 10.0 ? 5 : 2;
 
     const juce::Graphics::ScopedSaveState state (g);
     g.reduceClipRegion (area);
-    g.setFont (theme::uiFont (10.5f));
+    g.setFont (theme::uiFont (12.0f));
 
     const auto startSeconds = doc->viewStart / sr;
     const auto endSeconds = (doc->viewStart + visibleSamples()) / sr;
@@ -642,16 +727,17 @@ void WaveformView::paintRuler (juce::Graphics& g)
         const auto t = (double) k * step;
         const auto x = xForSample (t * sr);
 
-        g.setColour (theme::textDim);
-        g.fillRect (x, (float) area.getY() + 1.0f, 1.0f, 7.0f);
+        g.setColour (theme::textDim.withAlpha (0.6f));
+        g.fillRect (x, (float) area.getY() + 1.0f, 1.0f, 8.0f);
+        g.setColour (theme::gridStrong);
         for (int m = 1; m < minorDivisions; ++m)
         {
             const auto mx = xForSample ((t + step * m / minorDivisions) * sr);
-            g.fillRect (mx, (float) area.getY() + 1.0f, 1.0f, 3.0f);
+            g.fillRect (mx, (float) area.getY() + 1.0f, 1.0f, 4.0f);
         }
 
-        g.setColour (theme::text);
-        g.drawText (formatTimeShort (t, decimals), juce::roundToInt (x) + 3, area.getY() + 3, 80, area.getHeight() - 3,
+        g.setColour (theme::textDim);
+        g.drawText (formatTimeShort (t, decimals), juce::roundToInt (x) + 4, area.getY() + 2, 90, area.getHeight() - 2,
                     juce::Justification::centredLeft);
     }
 }

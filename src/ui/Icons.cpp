@@ -4,151 +4,180 @@ namespace pointwave
 {
 namespace
 {
-juce::Path triangle (float x, float y, float w, float h, bool pointRight)
+// Icons are drawn on a 24-unit grid and scaled to fit.
+struct Pen
 {
-    juce::Path p;
-    if (pointRight)
-        p.addTriangle (x, y, x + w, y + h * 0.5f, x, y + h);
-    else
-        p.addTriangle (x + w, y, x, y + h * 0.5f, x + w, y + h);
-    return p;
-}
+    juce::Graphics& g;
+    juce::Rectangle<float> r;
+    float stroke;
 
-void magnifier (juce::Graphics& g, juce::Rectangle<float> r, float stroke)
-{
-    const auto d = r.getWidth() * 0.66f;
-    g.drawEllipse (r.getX(), r.getY(), d, d, stroke);
-    g.drawLine (r.getX() + d * 0.85f, r.getY() + d * 0.85f, r.getRight(), r.getBottom(), stroke * 1.4f);
-}
+    juce::Point<float> p (float x, float y) const { return { r.getX() + x / 24.0f * r.getWidth(), r.getY() + y / 24.0f * r.getHeight() }; }
+    float u (float v) const { return v / 24.0f * r.getWidth(); }
+
+    void stroked (const juce::Path& path) const
+    {
+        g.strokePath (path, juce::PathStrokeType (stroke, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+
+    void line (float x1, float y1, float x2, float y2) const
+    {
+        juce::Path path;
+        path.startNewSubPath (p (x1, y1));
+        path.lineTo (p (x2, y2));
+        stroked (path);
+    }
+
+    void poly (std::initializer_list<juce::Point<float>> pts, bool close = false) const
+    {
+        juce::Path path;
+        bool first = true;
+        for (auto pt : pts)
+        {
+            if (first) path.startNewSubPath (p (pt.x, pt.y));
+            else       path.lineTo (p (pt.x, pt.y));
+            first = false;
+        }
+        if (close)
+            path.closeSubPath();
+        stroked (path);
+    }
+
+    // A filled triangle with softened corners.
+    void tri (float x1, float y1, float x2, float y2, float x3, float y3) const
+    {
+        juce::Path path;
+        path.addTriangle (p (x1, y1), p (x2, y2), p (x3, y3));
+        g.fillPath (path.createPathWithRoundedCorners (u (1.6f)));
+    }
+
+    void roundRect (float x, float y, float w, float h, float corner, bool fill) const
+    {
+        const auto a = p (x, y), b = p (x + w, y + h);
+        juce::Rectangle<float> box (a, b);
+        if (fill) g.fillRoundedRectangle (box, u (corner));
+        else      g.drawRoundedRectangle (box, u (corner), stroke);
+    }
+
+    void arc (float cx, float cy, float radius, float fromDeg, float toDeg) const
+    {
+        juce::Path path;
+        const auto c = p (cx, cy);
+        path.addCentredArc (c.x, c.y, u (radius), u (radius), 0.0f,
+                            juce::degreesToRadians (fromDeg), juce::degreesToRadians (toDeg), true);
+        stroked (path);
+    }
+};
 } // namespace
 
 void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> area, juce::Colour colour)
 {
     const auto s = juce::jmin (area.getWidth(), area.getHeight());
-    auto r = area.withSizeKeepingCentre (s, s);
-    const float stroke = juce::jmax (1.5f, s / 10.0f);
-
+    const Pen pen { g, area.withSizeKeepingCentre (s, s), juce::jmax (1.4f, s / 12.0f) };
     g.setColour (colour);
 
     switch (icon)
     {
-        case Icon::play:
-            g.fillPath (triangle (r.getX() + s * 0.2f, r.getY() + s * 0.1f, s * 0.7f, s * 0.8f, true));
-            break;
-
-        case Icon::stop:
-            g.fillRect (r.reduced (s * 0.18f));
-            break;
-
-        case Icon::rewind:
-            g.fillPath (triangle (r.getX(), r.getY() + s * 0.2f, s * 0.5f, s * 0.6f, false));
-            g.fillPath (triangle (r.getX() + s * 0.5f, r.getY() + s * 0.2f, s * 0.5f, s * 0.6f, false));
-            break;
-
-        case Icon::fastForward:
-            g.fillPath (triangle (r.getX(), r.getY() + s * 0.2f, s * 0.5f, s * 0.6f, true));
-            g.fillPath (triangle (r.getX() + s * 0.5f, r.getY() + s * 0.2f, s * 0.5f, s * 0.6f, true));
-            break;
-
-        case Icon::toStart:
-            g.fillRect (r.getX() + s * 0.1f, r.getY() + s * 0.2f, s * 0.12f, s * 0.6f);
-            g.fillPath (triangle (r.getX() + s * 0.25f, r.getY() + s * 0.2f, s * 0.6f, s * 0.6f, false));
-            break;
-
-        case Icon::toEnd:
-            g.fillPath (triangle (r.getX() + s * 0.15f, r.getY() + s * 0.2f, s * 0.6f, s * 0.6f, true));
-            g.fillRect (r.getX() + s * 0.78f, r.getY() + s * 0.2f, s * 0.12f, s * 0.6f);
-            break;
+        case Icon::play:        pen.tri (7.0f, 4.5f, 19.5f, 12.0f, 7.0f, 19.5f); break;
+        case Icon::pause:       pen.roundRect (6.0f, 5.0f, 4.0f, 14.0f, 1.2f, true); pen.roundRect (14.0f, 5.0f, 4.0f, 14.0f, 1.2f, true); break;
+        case Icon::stop:        pen.roundRect (6.0f, 6.0f, 12.0f, 12.0f, 2.2f, true); break;
+        case Icon::rewind:      pen.tri (12.0f, 6.0f, 12.0f, 18.0f, 3.0f, 12.0f); pen.tri (21.0f, 6.0f, 21.0f, 18.0f, 12.0f, 12.0f); break;
+        case Icon::fastForward: pen.tri (3.0f, 6.0f, 12.0f, 12.0f, 3.0f, 18.0f); pen.tri (12.0f, 6.0f, 21.0f, 12.0f, 12.0f, 18.0f); break;
+        case Icon::toStart:     pen.roundRect (5.0f, 6.0f, 2.6f, 12.0f, 1.0f, true); pen.tri (19.0f, 6.0f, 19.0f, 18.0f, 9.0f, 12.0f); break;
+        case Icon::toEnd:       pen.tri (5.0f, 6.0f, 15.0f, 12.0f, 5.0f, 18.0f); pen.roundRect (16.4f, 6.0f, 2.6f, 12.0f, 1.0f, true); break;
 
         case Icon::loop:
-        {
-            auto box = r.reduced (s * 0.12f, s * 0.25f);
-            juce::Path p;
-            p.addRoundedRectangle (box, s * 0.15f);
-            g.strokePath (p, juce::PathStrokeType (stroke));
-            g.fillPath (triangle (box.getCentreX() - s * 0.05f, box.getY() - s * 0.15f, s * 0.25f, s * 0.3f, true));
+            pen.poly ({ { 17.0f, 4.0f }, { 20.0f, 7.0f }, { 17.0f, 10.0f } });
+            pen.poly ({ { 4.0f, 11.0f }, { 4.0f, 10.0f }, { 7.0f, 7.0f }, { 20.0f, 7.0f } });
+            pen.poly ({ { 7.0f, 20.0f }, { 4.0f, 17.0f }, { 7.0f, 14.0f } });
+            pen.poly ({ { 20.0f, 13.0f }, { 20.0f, 14.0f }, { 17.0f, 17.0f }, { 4.0f, 17.0f } });
             break;
-        }
 
         case Icon::zoomIn:
         case Icon::zoomOut:
-        {
-            auto glass = r.reduced (s * 0.08f);
-            magnifier (g, glass, stroke);
-            const auto d = glass.getWidth() * 0.66f;
-            const auto cx = glass.getX() + d * 0.5f, cy = glass.getY() + d * 0.5f, arm = d * 0.25f;
-            g.drawLine (cx - arm, cy, cx + arm, cy, stroke);
+            g.drawEllipse (juce::Rectangle<float> (pen.p (3.5f, 3.5f), pen.p (17.5f, 17.5f)), pen.stroke);
+            pen.line (15.5f, 15.5f, 20.5f, 20.5f);
+            pen.line (7.5f, 10.5f, 13.5f, 10.5f);
             if (icon == Icon::zoomIn)
-                g.drawLine (cx, cy - arm, cx, cy + arm, stroke);
+                pen.line (10.5f, 7.5f, 10.5f, 13.5f);
             break;
-        }
 
         case Icon::zoomFit:
-        {
-            auto box = r.reduced (s * 0.1f, s * 0.2f);
-            g.drawLine (box.getX(), box.getY(), box.getX(), box.getBottom(), stroke);
-            g.drawLine (box.getRight(), box.getY(), box.getRight(), box.getBottom(), stroke);
-            const auto cy = box.getCentreY();
-            g.drawLine (box.getX() + s * 0.12f, cy, box.getRight() - s * 0.12f, cy, stroke);
-            g.fillPath (triangle (box.getX() + s * 0.1f, cy - s * 0.15f, s * 0.2f, s * 0.3f, false));
-            g.fillPath (triangle (box.getRight() - s * 0.3f, cy - s * 0.15f, s * 0.2f, s * 0.3f, true));
+            pen.poly ({ { 8.0f, 4.0f }, { 4.0f, 4.0f }, { 4.0f, 8.0f } });
+            pen.poly ({ { 16.0f, 4.0f }, { 20.0f, 4.0f }, { 20.0f, 8.0f } });
+            pen.poly ({ { 4.0f, 16.0f }, { 4.0f, 20.0f }, { 8.0f, 20.0f } });
+            pen.poly ({ { 20.0f, 16.0f }, { 20.0f, 20.0f }, { 16.0f, 20.0f } });
+            pen.line (8.5f, 12.0f, 15.5f, 12.0f);
             break;
-        }
 
         case Icon::open:
-        {
-            auto box = r.reduced (s * 0.08f, s * 0.18f);
-            juce::Path p;
-            p.startNewSubPath (box.getX(), box.getBottom());
-            p.lineTo (box.getX(), box.getY());
-            p.lineTo (box.getX() + box.getWidth() * 0.4f, box.getY());
-            p.lineTo (box.getX() + box.getWidth() * 0.5f, box.getY() + box.getHeight() * 0.15f);
-            p.lineTo (box.getRight(), box.getY() + box.getHeight() * 0.15f);
-            p.lineTo (box.getRight(), box.getBottom());
-            p.closeSubPath();
-            g.strokePath (p, juce::PathStrokeType (stroke, juce::PathStrokeType::mitered));
+            pen.poly ({ { 3.0f, 18.0f }, { 3.0f, 6.0f }, { 9.0f, 6.0f }, { 11.0f, 8.0f }, { 19.0f, 8.0f }, { 19.0f, 10.5f } });
+            pen.poly ({ { 3.0f, 18.0f }, { 6.0f, 11.0f }, { 21.5f, 11.0f }, { 18.5f, 18.0f } }, true);
             break;
-        }
+
+        case Icon::save:
+            pen.poly ({ { 5.0f, 4.0f }, { 16.0f, 4.0f }, { 20.0f, 8.0f }, { 20.0f, 20.0f }, { 4.0f, 20.0f }, { 4.0f, 4.0f } }, true);
+            pen.poly ({ { 8.0f, 4.0f }, { 8.0f, 9.0f }, { 15.0f, 9.0f }, { 15.0f, 4.0f } });
+            pen.roundRect (8.0f, 13.0f, 8.0f, 7.0f, 1.0f, false);
+            break;
+
+        case Icon::undo:
+            pen.poly ({ { 8.0f, 5.0f }, { 4.0f, 9.0f }, { 8.0f, 13.0f } });
+            pen.arc (13.0f, 14.0f, 5.0f, -90.0f, 180.0f);
+            pen.line (4.0f, 9.0f, 13.0f, 9.0f);
+            break;
+
+        case Icon::redo:
+            pen.poly ({ { 16.0f, 5.0f }, { 20.0f, 9.0f }, { 16.0f, 13.0f } });
+            pen.arc (11.0f, 14.0f, 5.0f, 90.0f, -180.0f);
+            pen.line (20.0f, 9.0f, 11.0f, 9.0f);
+            break;
 
         case Icon::spectrogram:
         {
-            // A little grid of cells, brighter towards the bottom.
-            auto box = r.reduced (s * 0.08f);
-            const int rows = 4, cols = 5;
-            const auto cw = box.getWidth() / (float) cols, chh = box.getHeight() / (float) rows;
-            for (int row = 0; row < rows; ++row)
-                for (int col = 0; col < cols; ++col)
-                {
-                    const float alpha = 0.25f + 0.75f * (float) ((row + col * 3) % 5 + row) / 8.0f;
-                    g.setColour (colour.withMultipliedAlpha (juce::jmin (1.0f, alpha)));
-                    g.fillRect (box.getX() + (float) col * cw + 0.5f, box.getY() + (float) row * chh + 0.5f, cw - 1.0f, chh - 1.0f);
-                }
+            const float heights[] = { 0.45f, 0.8f, 0.6f, 0.95f, 0.5f };
+            for (int i = 0; i < 5; ++i)
+            {
+                const auto h = 15.0f * heights[i];
+                g.setColour (colour.withMultipliedAlpha (0.45f + 0.11f * (float) i));
+                pen.roundRect (3.5f + (float) i * 3.6f, 19.5f - h, 2.4f, h, 1.0f, true);
+            }
             break;
         }
 
-        case Icon::close:
+        case Icon::waveform:
         {
-            auto box = r.reduced (s * 0.15f);
-            g.drawLine (box.getX(), box.getY(), box.getRight(), box.getBottom(), stroke);
-            g.drawLine (box.getRight(), box.getY(), box.getX(), box.getBottom(), stroke);
+            const float heights[] = { 4.0f, 10.0f, 16.0f, 8.0f, 13.0f, 5.0f };
+            for (int i = 0; i < 6; ++i)
+                pen.line (4.0f + (float) i * 3.2f, 12.0f - heights[i] * 0.5f, 4.0f + (float) i * 3.2f, 12.0f + heights[i] * 0.5f);
             break;
         }
+
+        case Icon::multitrack:
+            pen.roundRect (3.0f, 4.5f, 11.0f, 4.0f, 1.5f, true);
+            pen.roundRect (8.0f, 10.0f, 13.0f, 4.0f, 1.5f, true);
+            pen.roundRect (5.0f, 15.5f, 9.0f, 4.0f, 1.5f, true);
+            break;
+
+        case Icon::close:
+            pen.line (6.5f, 6.5f, 17.5f, 17.5f);
+            pen.line (17.5f, 6.5f, 6.5f, 17.5f);
+            break;
+
+        case Icon::plus:
+            pen.line (12.0f, 5.0f, 12.0f, 19.0f);
+            pen.line (5.0f, 12.0f, 19.0f, 12.0f);
+            break;
 
         case Icon::settings:
         {
-            const auto c = r.getCentre();
-            juce::Path gear;
-            const int teeth = 8;
-            for (int i = 0; i < teeth; ++i)
-            {
-                juce::Path tooth;
-                tooth.addRectangle (-s * 0.08f, -s * 0.46f, s * 0.16f, s * 0.2f);
-                tooth.applyTransform (juce::AffineTransform::rotation ((float) i * juce::MathConstants<float>::twoPi / (float) teeth)
-                                          .translated (c.x, c.y));
-                gear.addPath (tooth);
-            }
-            g.fillPath (gear);
-            g.drawEllipse (juce::Rectangle<float> (s * 0.6f, s * 0.6f).withCentre (c), stroke * 1.6f);
+            // Sliders ("mixer") rather than a gear: settings for an audio app.
+            pen.line (4.0f, 7.0f, 20.0f, 7.0f);
+            pen.line (4.0f, 17.0f, 20.0f, 17.0f);
+            g.setColour (colour);
+            const auto k1 = juce::Rectangle<float> (pen.u (6.0f), pen.u (6.0f)).withCentre (pen.p (9.0f, 7.0f));
+            const auto k2 = juce::Rectangle<float> (pen.u (6.0f), pen.u (6.0f)).withCentre (pen.p (15.0f, 17.0f));
+            g.fillEllipse (k1);
+            g.fillEllipse (k2);
             break;
         }
     }

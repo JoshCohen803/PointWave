@@ -57,6 +57,9 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
 
     auto bind = [this] (juce::Button& b, juce::CommandID id) { b.onClick = [this, id] { commands.invokeDirectly (id, true); }; };
     bind (toolbar.open, CommandIDs::fileOpen);
+    bind (toolbar.save, CommandIDs::fileSave);
+    bind (toolbar.undo, CommandIDs::editUndo);
+    bind (toolbar.redo, CommandIDs::editRedo);
     bind (toolbar.toStart, CommandIDs::transportGoToStart);
     bind (toolbar.rewind, CommandIDs::transportRewind);
     bind (toolbar.play, CommandIDs::transportPlayStop);
@@ -67,10 +70,18 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
     bind (toolbar.zoomIn, CommandIDs::viewZoomIn);
     bind (toolbar.zoomOut, CommandIDs::viewZoomOut);
     bind (toolbar.zoomFit, CommandIDs::viewZoomFit);
-    bind (toolbar.spectrogram, CommandIDs::viewSpectrogram);
     bind (toolbar.settings, CommandIDs::editSettings);
+    toolbar.waveformMode.onClick = [this] { commands.invokeDirectly (CommandIDs::viewWaveform, true); };
+    toolbar.spectrogramMode.onClick = [this]
+    {
+        if (multitrack || ! waveform.isSpectrogram())
+            commands.invokeDirectly (CommandIDs::viewSpectrogram, true);
+        updateViewButtons();
+    };
+    toolbar.multitrackMode.onClick = [this] { setMultitrackMode (true); };
 
     fileList.onSelect = [this] (int index) { setActive (index); };
+    fileList.onAdd = [this] { commands.invokeDirectly (CommandIDs::fileOpen, true); };
 
     waveform.onCursorSet = [this] (juce::int64 sample)
     {
@@ -87,7 +98,8 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
     waveform.onSelectionChanged = [this] { updateLoopRegion(); updateLcd(); updateStatus(); };
 
     waveform.setSpectrogram (appProperties.getUserSettings()->getBoolValue ("spectrogram", false));
-    applyThemeColours (appProperties.getUserSettings()->getBoolValue ("darkTheme", false));
+    applyThemeColours (appProperties.getUserSettings()->getBoolValue ("darkTheme", true));
+    AppearanceSettingsPage::applySavedScale (*appProperties.getUserSettings());
     setupMultitrack();
 
     addChildComponent (updateBar);
@@ -145,14 +157,39 @@ void MainComponent::paintOverChildren (juce::Graphics& g)
 void MainComponent::resized()
 {
     auto r = getLocalBounds();
-    toolbar.setBounds (r.removeFromTop (46));
+    toolbar.setBounds (r.removeFromTop (Toolbar::preferredHeight));
     if (updateBar.isVisible())
-        updateBar.setBounds (r.removeFromTop (36));
-    statusBar.setBounds (r.removeFromBottom (24));
-    fileList.setBounds (r.removeFromLeft (240));
-    meter.setBounds (r.removeFromRight (66));
-    waveform.setBounds (r.reduced (4, 4));
-    multitrackView.setBounds (r.reduced (4, 4));
+        updateBar.setBounds (r.removeFromTop (40).reduced (10, 2));
+    statusBar.setBounds (r.removeFromBottom (StatusBar::preferredHeight));
+
+    // Cards on the window background, with even gutters.
+    r.reduce (10, 2);
+    fileList.setBounds (r.removeFromLeft (juce::jlimit (220, 300, getWidth() / 5)));
+    r.removeFromLeft (10);
+    meter.setBounds (r.removeFromRight (92));
+    r.removeFromRight (10);
+    waveform.setBounds (r);
+    multitrackView.setBounds (r);
+}
+
+void MainComponent::updateViewButtons()
+{
+    toolbar.waveformMode.setToggleState (! multitrack && ! waveform.isSpectrogram(), juce::dontSendNotification);
+    toolbar.spectrogramMode.setToggleState (! multitrack && waveform.isSpectrogram(), juce::dontSendNotification);
+    toolbar.multitrackMode.setToggleState (multitrack, juce::dontSendNotification);
+
+    // Toolbar buttons follow their commands' enabled state.
+    auto commandEnabled = [this] (juce::CommandID id)
+    {
+        juce::ApplicationCommandInfo info (id);
+        return commands.getTargetForCommand (id, info) != nullptr && (info.flags & juce::ApplicationCommandInfo::isDisabled) == 0;
+    };
+    toolbar.save.setEnabled (commandEnabled (CommandIDs::fileSave));
+    toolbar.undo.setEnabled (commandEnabled (CommandIDs::editUndo));
+    toolbar.redo.setEnabled (commandEnabled (CommandIDs::editRedo));
+    toolbar.play.setEnabled (commandEnabled (CommandIDs::transportPlayStop));
+    for (auto* b : { &toolbar.toStart, &toolbar.rewind, &toolbar.fastForward, &toolbar.toEnd })
+        b->setEnabled (commandEnabled (CommandIDs::transportGoToStart));
 }
 
 // --- Documents -----------------------------------------------------------------------
@@ -636,9 +673,9 @@ void MainComponent::timerCallback()
             waveform.repaint();
     }
 
-    toolbar.play.setToggleState (playing, juce::dontSendNotification);
+    toolbar.setPlaying (playing);
     toolbar.loop.setToggleState (loopOn, juce::dontSendNotification);
-    toolbar.spectrogram.setToggleState (waveform.isSpectrogram(), juce::dontSendNotification);
+    updateViewButtons();
 
     // Download progress, and installing once playback stops.
     const auto updateState = updates.getState();

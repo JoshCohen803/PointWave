@@ -85,6 +85,7 @@ private:
     void updateLoopRegion();
 
     void updateLcd();
+    void updateViewButtons();
     void updateStatus();
     void refreshUpdateBar();
     void showSettings (int tab = 0);

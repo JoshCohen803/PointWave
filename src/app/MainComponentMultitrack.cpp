@@ -67,8 +67,6 @@ void MainComponent::setupMultitrack()
 
     multitrackView.canOpenFiles = [this] (const juce::StringArray& files) { return isInterestedInFileDrag (files); };
 
-    toolbar.waveformMode.onClick = [this] { setMultitrackMode (false); };
-    toolbar.multitrackMode.onClick = [this] { setMultitrackMode (true); };
 }
 
 void MainComponent::setMultitrackMode (bool on)
@@ -99,9 +97,7 @@ void MainComponent::setMultitrackMode (bool on)
         resized();
     }
 
-    toolbar.waveformMode.setToggleState (! multitrack, juce::dontSendNotification);
-    toolbar.multitrackMode.setToggleState (multitrack, juce::dontSendNotification);
-    toolbar.spectrogram.setEnabled (! multitrack);
+    updateViewButtons();
 
     updateLoopRegion();
     commands.commandStatusChanged();

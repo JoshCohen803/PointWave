@@ -140,12 +140,12 @@ private:
     juce::HyperlinkButton notesLink;
 };
 
-// Settings > Appearance: light or dark theme.
+// Settings > Appearance: light or dark theme, and interface size.
 class AppearanceSettingsPage final : public juce::Component
 {
 public:
-    explicit AppearanceSettingsPage (std::function<void (bool)> setDarkTheme)
-        : setDark (std::move (setDarkTheme))
+    AppearanceSettingsPage (std::function<void (bool)> setDarkTheme, juce::PropertiesFile& settings)
+        : setDark (std::move (setDarkTheme)), props (settings)
     {
         light.setButtonText ("Light");
         dark.setButtonText ("Dark");
@@ -158,27 +158,68 @@ public:
 
         light.onClick = [this] { if (light.getToggleState() && theme::isDark()) setDark (false); };
         dark.onClick  = [this] { if (dark.getToggleState() && ! theme::isDark()) setDark (true); };
+
+        const int current = juce::roundToInt (props.getDoubleValue ("uiScale", 1.0) * 100.0);
+        int id = 1;
+        for (auto percent : interfaceSizes)
+        {
+            size.addItem (juce::String (percent) + "%", id);
+            if (percent == current)
+                size.setSelectedId (id, juce::dontSendNotification);
+            ++id;
+        }
+        if (size.getSelectedId() == 0)
+            size.setSelectedId (1, juce::dontSendNotification);
+
+        size.onChange = [this]
+        {
+            const auto scale = interfaceSizes[size.getSelectedItemIndex()] / 100.0;
+            props.setValue ("uiScale", scale);
+            props.saveIfNeeded();
+            juce::Desktop::getInstance().setGlobalScaleFactor ((float) scale);
+        };
+        addAndMakeVisible (size);
+    }
+
+    // Applies the saved interface size; call once at startup before windows open.
+    static void applySavedScale (juce::PropertiesFile& settings)
+    {
+        const auto scale = juce::jlimit (1.0, 2.0, settings.getDoubleValue ("uiScale", 1.0));
+        juce::Desktop::getInstance().setGlobalScaleFactor ((float) scale);
     }
 
     void paint (juce::Graphics& g) override
     {
         g.fillAll (theme::windowBg);
+        auto r = getLocalBounds().reduced (20, 16);
         g.setColour (theme::text);
-        g.setFont (theme::uiFont (14.0f, true));
-        g.drawText ("Theme", getLocalBounds().reduced (16, 12).removeFromTop (20), juce::Justification::centredLeft);
+        g.setFont (theme::semiboldFont (15.0f));
+        g.drawText ("Theme", r.removeFromTop (22), juce::Justification::centredLeft);
+        r.removeFromTop (86);
+        g.drawText ("Interface size", r.removeFromTop (22), juce::Justification::centredLeft);
+        g.setColour (theme::textDim);
+        g.setFont (theme::uiFont (13.0f));
+        r.removeFromTop (50);
+        g.drawText ("Makes every part of PointWave bigger or smaller.", r.removeFromTop (22), juce::Justification::centredLeft);
     }
 
     void resized() override
     {
-        auto r = getLocalBounds().reduced (16, 12).withTrimmedTop (30);
-        light.setBounds (r.removeFromTop (24).removeFromLeft (200));
+        auto r = getLocalBounds().reduced (20, 16).withTrimmedTop (28);
+        light.setBounds (r.removeFromTop (28).removeFromLeft (200));
         r.removeFromTop (4);
-        dark.setBounds (r.removeFromTop (24).removeFromLeft (200));
+        dark.setBounds (r.removeFromTop (28).removeFromLeft (200));
+        r.removeFromTop (54);
+        size.setBounds (r.removeFromTop (32).removeFromLeft (160));
     }
 
 private:
+    static constexpr int interfaceSizes[] = { 100, 115, 130, 150 };
+
     std::function<void (bool)> setDark;
+    juce::PropertiesFile& props;
     juce::ToggleButton light, dark;
+    juce::ComboBox size;
 };
 
 // Settings > Plugins: find VST3 plug-ins (Options > Scan).
@@ -220,14 +261,14 @@ public:
     SettingsComponent (juce::AudioDeviceManager& deviceManager, UpdateManager& updates, juce::PropertiesFile& props,
                        std::function<void (bool)> setDarkTheme, PluginHost& plugins)
     {
-        tabs.setTabBarDepth (28);
+        tabs.setTabBarDepth (36);
         tabs.setOutline (0);
         tabs.addTab ("Audio", theme::windowBg, new AudioSettingsPage (deviceManager), true);
         tabs.addTab ("Updates", theme::windowBg, new UpdateSettingsPage (updates, props), true);
-        tabs.addTab ("Appearance", theme::windowBg, new AppearanceSettingsPage (std::move (setDarkTheme)), true);
+        tabs.addTab ("Appearance", theme::windowBg, new AppearanceSettingsPage (std::move (setDarkTheme), props), true);
         tabs.addTab ("Plugins", theme::windowBg, new PluginSettingsPage (plugins, props), true);
         addAndMakeVisible (tabs);
-        setSize (640, 460);
+        setSize (720, 520);
     }
 
     void resized() override { tabs.setBounds (getLocalBounds()); }

@@ -76,7 +76,7 @@ public:
     void fileDragExit (const juce::StringArray&) override;
     void filesDropped (const juce::StringArray& files, int x, int y) override;
 
-    static constexpr int headerWidth = 230, trackHeight = 96, addRowHeight = 34;
+    static constexpr int headerWidth = 264, trackHeight = 104, addRowHeight = 44;
 
 private:
     class TrackHeader;
@@ -101,7 +101,8 @@ private:
     void beginEdit (const juce::String& name) { if (onBeginEdit) onBeginEdit (name); }
     void edited()                             { if (onEdited) onEdited(); }
 
-    void paintClip (juce::Graphics&, const Track&, const Clip&, juce::Rectangle<int> lane, bool isSelected);
+    void paintClip (juce::Graphics&, int trackIndex, const Track&, const Clip&, juce::Rectangle<int> lane, bool isSelected);
+    double rulerStep() const;
     void paintRuler (juce::Graphics&);
     void paintEmpty (juce::Graphics&);
 

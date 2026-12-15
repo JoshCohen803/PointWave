@@ -4,8 +4,8 @@
 
 namespace pointwave
 {
-// Vertical segmented LED peak/RMS meter for two channels.
-// Segments up to the RMS level are fully lit; from RMS up to peak are dimmer.
+// Peak/RMS meter for two channels: smooth gradient bars with a peak hold and readout.
+// The RMS level is solid; from RMS up to the peak is translucent.
 class LevelMeter final : public juce::Component
 {
 public:
@@ -17,7 +17,6 @@ public:
 
 private:
     static constexpr float minDb = -60.0f;
-    static constexpr int numSegments = 40;
 
     float peakDb[2] { minDb, minDb }, rmsDb[2] { minDb, minDb };
     float holdDb[2] { minDb, minDb };

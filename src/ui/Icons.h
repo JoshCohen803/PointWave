@@ -6,10 +6,10 @@ namespace pointwave
 {
 enum class Icon
 {
-    open, play, stop, rewind, fastForward, toStart, toEnd, loop,
-    zoomIn, zoomOut, zoomFit, settings, spectrogram, close
+    open, save, undo, redo, play, pause, stop, rewind, fastForward, toStart, toEnd, loop,
+    zoomIn, zoomOut, zoomFit, settings, spectrogram, waveform, multitrack, close, plus
 };
 
-// Draws a flat toolbar icon centred in 'area'.
+// Draws a line icon (rounded strokes, PointWave style) centred in 'area'.
 void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> area, juce::Colour colour);
 } // namespace pointwave

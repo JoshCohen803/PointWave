@@ -11,13 +11,6 @@ float toDb (float linear)
 {
     return linear > 1.0e-5f ? 20.0f * std::log10 (linear) : -100.0f;
 }
-
-juce::Colour segmentColour (float db)
-{
-    if (db > -3.0f)  return juce::Colour (0xffe0352b);
-    if (db > -9.0f)  return juce::Colour (0xffe8c21a);
-    return juce::Colour (0xff36c24a);
-}
 } // namespace
 
 void LevelMeter::push (const float peak[2], const float rms[2], double dt)
@@ -58,63 +51,89 @@ void LevelMeter::reset()
 
 void LevelMeter::paint (juce::Graphics& g)
 {
-    g.fillAll (theme::windowBg);
+    const auto card = getLocalBounds().toFloat().reduced (0.5f);
+    g.setColour (theme::panelBg);
+    g.fillRoundedRectangle (card, theme::radiusLarge);
     g.setColour (theme::border);
-    g.drawVerticalLine (0, 0.0f, (float) getHeight());
+    g.drawRoundedRectangle (card, theme::radiusLarge, 1.0f);
 
-    auto r = getLocalBounds().reduced (4, 8);
-    auto scale = r.removeFromLeft (22);
-    r.removeFromLeft (2);
+    auto r = getLocalBounds().reduced (10, 12);
 
-    const auto barArea = r.withTrimmedBottom (14);
-    const auto segH = (float) barArea.getHeight() / (float) numSegments;
+    // Peak readouts (highest hold of each channel) along the top.
+    auto readouts = r.removeFromTop (20);
+    r.removeFromTop (6);
+    auto labels = r.removeFromBottom (16);
+    r.removeFromBottom (4);
+
+    auto scale = r.removeFromLeft (24);
+    r.removeFromLeft (4);
+    const auto barArea = r;
 
     auto yForDb = [&] (float db)
     {
-        return (float) barArea.getBottom() - (db - minDb) / -minDb * (float) barArea.getHeight();
+        return (float) barArea.getBottom() - (juce::jlimit (minDb, 0.0f, db) - minDb) / -minDb * (float) barArea.getHeight();
     };
 
     // Scale
-    g.setFont (theme::uiFont (9.5f));
-    g.setColour (theme::textDim);
-    for (float db : { 0.0f, -3.0f, -6.0f, -12.0f, -18.0f, -24.0f, -36.0f, -48.0f, -60.0f })
+    g.setFont (theme::uiFont (10.5f));
+    for (float db : { 0.0f, -6.0f, -12.0f, -18.0f, -24.0f, -36.0f, -48.0f, -60.0f })
     {
         const auto y = yForDb (db);
-        g.drawText (juce::String ((int) db), scale.getX(), (int) y - 6, scale.getWidth() - 2, 12,
-                    juce::Justification::centredRight);
+        g.setColour (theme::textDim);
+        g.drawText (juce::String ((int) db), scale.getX(), (int) y - 6, scale.getWidth() - 3, 12, juce::Justification::centredRight);
+        g.setColour (theme::border.withAlpha (0.6f));
+        g.fillRect ((float) barArea.getX(), y, (float) barArea.getWidth(), 1.0f);
     }
 
-    const auto barW = (barArea.getWidth() - 3) / 2;
+    // One gradient for both bars: green, yellow from -12, red from -3.
+    juce::ColourGradient grad (theme::meterLow, 0.0f, (float) barArea.getBottom(), theme::meterHigh, 0.0f, (float) barArea.getY(), false);
+    const auto at = [&] (float db) { return (double) ((yForDb (db) - (float) barArea.getBottom()) / (float) -barArea.getHeight()); };
+    grad.addColour (at (-14.0f), theme::meterLow);
+    grad.addColour (at (-9.0f), theme::meterMid);
+    grad.addColour (at (-4.0f), theme::meterMid);
+    grad.addColour (at (-1.5f), theme::meterHigh);
+
+    const auto gap = 6;
+    const auto barW = (barArea.getWidth() - gap) / 2;
     for (int ch = 0; ch < 2; ++ch)
     {
-        auto bar = barArea.withX (barArea.getX() + ch * (barW + 3)).withWidth (barW).toFloat();
+        auto bar = barArea.withX (barArea.getX() + ch * (barW + gap)).withWidth (barW).toFloat();
 
-        for (int i = 0; i < numSegments; ++i)
-        {
-            const auto segTopDb = minDb + (float) (i + 1) * (-minDb / (float) numSegments);
-            auto seg = juce::Rectangle<float> (bar.getX(), bar.getBottom() - (float) (i + 1) * segH,
-                                               bar.getWidth(), segH - 1.0f);
-            auto colour = segmentColour (segTopDb);
+        g.setColour (theme::meterTrack);
+        g.fillRoundedRectangle (bar, 3.0f);
 
-            if (segTopDb <= rmsDb[ch] + 0.01f)
-                g.setColour (colour);
-            else if (segTopDb <= peakDb[ch] + 0.01f)
-                g.setColour (colour.withAlpha (0.55f));
-            else
-                g.setColour (colour.withAlpha (0.12f));
+        const juce::Graphics::ScopedSaveState state (g);
+        juce::Path clip;
+        clip.addRoundedRectangle (bar, 3.0f);
+        g.reduceClipRegion (clip);
 
-            g.fillRect (seg);
-        }
+        // Peak (translucent), then RMS (solid) on top.
+        g.setGradientFill (grad);
+        g.setOpacity (0.45f);
+        g.fillRect (bar.withTop (yForDb (peakDb[ch])));
+        g.setOpacity (1.0f);
+        g.fillRect (bar.withTop (yForDb (rmsDb[ch])));
 
         if (holdDb[ch] > minDb)
         {
-            g.setColour (segmentColour (holdDb[ch]));
+            g.setColour (holdDb[ch] > -1.0f ? theme::meterHigh : theme::text.withAlpha (0.85f));
             g.fillRect (bar.getX(), yForDb (holdDb[ch]) - 1.0f, bar.getWidth(), 2.0f);
         }
+    }
+
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        auto col = juce::Rectangle<int> (barArea.getX() + ch * (barW + gap), 0, barW, 0);
 
         g.setColour (theme::textDim);
-        g.setFont (theme::uiFont (10.0f, true));
-        g.drawText (ch == 0 ? "L" : "R", bar.toNearestInt().withY (barArea.getBottom() + 2).withHeight (12),
+        g.setFont (theme::semiboldFont (11.5f));
+        g.drawText (ch == 0 ? "L" : "R", col.withY (labels.getY()).withHeight (labels.getHeight()), juce::Justification::centred);
+
+        const auto hold = holdDb[ch];
+        g.setColour (hold > -1.0f ? theme::meterHigh : (hold > minDb ? theme::text : theme::textDim));
+        g.setFont (theme::semiboldFont (11.0f));
+        g.drawText (hold > minDb ? juce::String (hold, 1) : juce::String::fromUTF8 ("\xe2\x80\x93"),
+                    col.withY (readouts.getY()).withHeight (readouts.getHeight()).expanded (4, 0),
                     juce::Justification::centred);
     }
 }

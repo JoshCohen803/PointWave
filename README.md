@@ -9,6 +9,7 @@ A Windows audio editor for radio production.
 - Opens WAV and MP3 (File > Open, Ctrl+O, or drag files onto the window). Several files can be open at once.
 - Stereo waveform with a dB scale, an overview strip and a time ruler, or a spectrogram.
 - Playback with loop, a large time display with remaining time, and peak/RMS meters.
+- Always-visible Volume and Speed controls beside the meters. Volume changes only what you hear (not the file or the meters) and is remembered. Speed plays from 0.5x to 3x without changing the pitch (quick buttons for 1x, 1.25x, 1.5x and 2x; double-click the slider for 1x). Both work while audio plays, in waveform and multitrack.
 - Loudness: integrated and short-term LUFS and true peak in the status bar, plus Analyze > Loudness Statistics for the whole file or a selection.
 - Editing: cut, copy, paste, delete and trim, with undo/redo (the last 200 edits per file).
 - Effects (on the selection, or the whole file without one): Fade In/Out, Gain, Normalize, Loudness Normalize (LUFS target with a true-peak ceiling), Compressor, Limiter, Noise Gate, Filter/EQ (high-pass, low-pass, shelves, bell, notch), Reverb, Echo, Reverse, Invert Polarity, Remove DC Offset, Silence. Effects with settings have Preview, which loops up to 30 seconds of the processed audio while you adjust them. Long files are processed in the background (Esc cancels). Every effect can be undone.

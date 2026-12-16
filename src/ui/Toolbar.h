@@ -44,6 +44,7 @@ public:
 
     IconButton open        { "Open (Ctrl+O)", Icon::open };
     IconButton save        { "Save (Ctrl+S)", Icon::save };
+    IconButton render      { "Render to WAV, FLAC or MP3 (Ctrl+Alt+R)", Icon::render };
     IconButton undo        { "Undo (Ctrl+Z)", Icon::undo };
     IconButton redo        { "Redo (Ctrl+Y)", Icon::redo };
     IconButton toStart     { "Go to start (Home)", Icon::toStart };
@@ -113,7 +114,7 @@ public:
         multitrackMode.setBounds (modes);
         r.removeFromRight (16);
 
-        for (auto* b : { &open, &save })
+        for (auto* b : { &open, &save, &render })
             place (*b, button, button);
         gap (16, true);
         for (auto* b : { &undo, &redo })
@@ -159,7 +160,7 @@ public:
 private:
     std::vector<juce::Button*> allButtons()
     {
-        return { &open, &save, &undo, &redo, &toStart, &rewind, &play, &fastForward, &toEnd, &loop,
+        return { &open, &save, &render, &undo, &redo, &toStart, &rewind, &play, &fastForward, &toEnd, &loop,
                  &zoomIn, &zoomOut, &zoomFit, &settings, &envelope };
     }
 

@@ -39,6 +39,7 @@ enum CommandIDs : int
     fileOpenSession,
     fileSaveSession,
     fileSaveSessionAs,
+    fileRender,
 
     transportPlayStop,
     transportStop,

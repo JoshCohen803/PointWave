@@ -14,12 +14,13 @@ A Windows audio editor for radio production.
 - Editing: cut, copy, paste, delete and trim, with undo/redo (the last 200 edits per file).
 - Volume envelope (the envelope button, or E): an orange line over the waveform on its own dB scale. Click the line to add a point, drag points to ramp the level down and back up (Shift+drag changes only the level), double-click or right-click a point to remove it. You hear it straight away, even while playing; it moves with cuts and pastes, can be undone, and is written into the file when you save. Edit > Apply Volume Envelope writes it in now; Edit > Clear Volume Envelope removes it.
 - Effects (on the selection, or the whole file without one): Fade In/Out, Gain, Normalize, Loudness Normalize (LUFS target with a true-peak ceiling), Compressor, Limiter, Noise Gate, Filter/EQ (high-pass, low-pass, shelves, bell, notch), Reverb, Echo, Reverse, Invert Polarity, Remove DC Offset, Silence. Effects with settings have Preview, which loops up to 30 seconds of the processed audio while you adjust them. Long files are processed in the background (Esc cancels). Every effect can be undone.
-- Save to WAV (16-bit, 24-bit or 32-bit float) or FLAC. MP3s open fine but are saved as WAV or FLAC; MP3 export isn't available yet. Saving writes a temporary file first, so a failed save never damages the original. PointWave asks before closing a file with unsaved changes.
+- Save to WAV (16-bit, 24-bit or 32-bit float) or FLAC. Saving to MP3 is done with Render. Saving writes a temporary file first, so a failed save never damages the original. PointWave asks before closing a file with unsaved changes.
+- Render (File > Render, Ctrl+Alt+R, or the toolbar button): writes WAV (16/24/32-bit float), FLAC (16/24-bit) or MP3 (128-320 kbps, using the encoder built into Windows), at the source rate, 44.1 kHz or 48 kHz. In multitrack it renders the session exactly as you hear it (mute, solo, volume and pan), with no mixdown step; otherwise it renders the current file, including its volume envelope. The last format and folder are remembered.
 - VST3 plug-ins: Settings > Plug-ins (or Effects > VST3 Plug-ins > Find Plug-ins...) scans for installed VST3 effects. They then appear under Effects > VST3 Plug-ins, grouped by maker. Each one opens in its own window with Preview (live, through the plug-in), Apply and Cancel. Plug-in settings are remembered, and applying a plug-in can be undone like any other effect.
 - Multitrack (the Multitrack button, or Ctrl+3): drag files from Opened Files or Explorer onto the tracks, or use File > Send to Multitrack (Ctrl+Shift+M) to add the current file, or just its selection, as a new track. Drag clips to move them along a track or onto another one. They snap to other clips, to the cursor and to the start; hold Alt to move freely. Each track has mute, solo, volume and pan. Changes are heard straight away, even during playback. File > Export Mixdown (Ctrl+Shift+E) mixes the session into a new stereo file in Opened Files, ready to edit and save. Multitrack changes can be undone. File > Save Session keeps the session in a .pwsession file that refers to your audio files. Audio that exists only in PointWave (an unsaved edit, a mixdown) is saved into a "<session> Audio" folder beside it. Open it again with File > Open Session, File > Open, or by dropping it on the window.
 - A modern dark interface (with a light theme), an interface size setting (100–150%) and a choice of audio output device (Settings).
 
-Not yet: MP3 export and the cart player.
+Not yet: recording and markers (in progress).
 
 ## Keyboard shortcuts
 
@@ -49,6 +50,7 @@ These follow ocenaudio where it has an equivalent.
 | Volume envelope on/off | E |
 | Waveform view / spectrogram view / multitrack | Ctrl+1 / Ctrl+2 / Ctrl+3 |
 | Send to Multitrack | Ctrl+Shift+M |
+| Render to WAV/FLAC/MP3 | Ctrl+Alt+R |
 | Export Mixdown | Ctrl+Shift+E |
 | Delete the selected clip (multitrack) | Delete or Backspace |
 | Loudness statistics | Ctrl+Shift+L |

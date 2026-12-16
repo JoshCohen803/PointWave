@@ -77,7 +77,9 @@ juce::String saveAudioFile (const AudioData& data, const juce::File& target, con
             progress.store ((float) (pos + n) / (float) juce::jmax<juce::int64> (1, data.numSamples));
         }
 
-        if (! writer->flush())
+        // Only the WAV writer implements flush(); the FLAC one always reports false (it
+        // finishes the stream when the writer is destroyed, just below).
+        if (target.hasFileExtension ("wav") && ! writer->flush())
         {
             writer.reset();
             temp.deleteFile();

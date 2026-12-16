@@ -5,6 +5,7 @@
 #include "effects/Effect.h"
 #include "plugins/PluginHost.h"
 #include "audio/PlaybackEngine.h"
+#include "audio/Render.h"
 #include "ui/FileList.h"
 #include "ui/LevelMeter.h"
 #include "ui/OutputPanel.h"
@@ -110,6 +111,13 @@ private:
     void pushEnvelopeEdit (AudioDocument&, const juce::String& name, const Envelope& before);
     void clearEnvelope();
     void applyEnvelopeToAudio();
+    // File > Render (MainComponentRender.cpp).
+    void showRenderDialog();
+    void startRender (RenderSettings settings, juce::File target);
+    bool rendering = false;
+    std::atomic<float> renderProgress { 0.0f };
+    juce::String renderName;
+
     void undo();
     void redo();
     void copySelection();

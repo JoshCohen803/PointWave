@@ -59,6 +59,7 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
     auto bind = [this] (juce::Button& b, juce::CommandID id) { b.onClick = [this, id] { commands.invokeDirectly (id, true); }; };
     bind (toolbar.open, CommandIDs::fileOpen);
     bind (toolbar.save, CommandIDs::fileSave);
+    bind (toolbar.render, CommandIDs::fileRender);
     bind (toolbar.undo, CommandIDs::editUndo);
     bind (toolbar.envelope, CommandIDs::viewEnvelope);
     bind (toolbar.redo, CommandIDs::editRedo);
@@ -206,6 +207,7 @@ void MainComponent::updateViewButtons()
         return commands.getTargetForCommand (id, info) != nullptr && (info.flags & juce::ApplicationCommandInfo::isDisabled) == 0;
     };
     toolbar.save.setEnabled (commandEnabled (CommandIDs::fileSave));
+    toolbar.render.setEnabled (commandEnabled (CommandIDs::fileRender));
     toolbar.undo.setEnabled (commandEnabled (CommandIDs::editUndo));
     toolbar.redo.setEnabled (commandEnabled (CommandIDs::editRedo));
     toolbar.play.setEnabled (commandEnabled (CommandIDs::transportPlayStop));
@@ -747,6 +749,8 @@ void MainComponent::updateStatus()
     {
         updateMultitrackStatus (sections);
         sections.add ("Output: " + engine.getOutputDeviceName());
+        if (rendering && ! sections.isEmpty())
+            sections.set (0, "Rendering " + renderName + "... " + juce::String (juce::roundToInt (renderProgress.load() * 100.0f)) + "%");
         statusBar.setSections (sections);
         return;
     }
@@ -798,6 +802,8 @@ void MainComponent::updateStatus()
     }
 
     sections.add ("Output: " + engine.getOutputDeviceName());
+    if (rendering && ! sections.isEmpty())
+        sections.set (0, "Rendering " + renderName + "... " + juce::String (juce::roundToInt (renderProgress.load() * 100.0f)) + "%");
     statusBar.setSections (sections);
 }
 
@@ -922,6 +928,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             menu.addCommandItem (&commands, CommandIDs::fileOpenSession);
             menu.addCommandItem (&commands, CommandIDs::fileSaveSession);
             menu.addCommandItem (&commands, CommandIDs::fileSaveSessionAs);
+            menu.addCommandItem (&commands, CommandIDs::fileRender);
             menu.addCommandItem (&commands, CommandIDs::fileExportMixdown);
             menu.addSeparator();
             menu.addCommandItem (&commands, CommandIDs::filePrevious);
@@ -1030,6 +1037,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                   CommandIDs::transportRewind, CommandIDs::transportFastForward,
                   CommandIDs::transportGoToStart, CommandIDs::transportGoToEnd, CommandIDs::transportLoop,
                   CommandIDs::viewEnvelope, CommandIDs::editApplyEnvelope, CommandIDs::editClearEnvelope,
+                  CommandIDs::fileRender,
                   CommandIDs::analyzeLoudness, CommandIDs::helpCheckForUpdates, CommandIDs::helpAbout });
 
     for (size_t i = 0; i < builtInEffects().size(); ++i)
@@ -1269,6 +1277,12 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setActive (session.hasClips());
             break;
 
+        case CommandIDs::fileRender:
+            info.setInfo ("Render...", "Write the multitrack mix, or the current file, to WAV, FLAC or MP3", "File", 0);
+            info.addDefaultKeypress ('r', ctrl | juce::ModifierKeys::altModifier);
+            info.setActive (! rendering && (multitrack ? session.hasClips() : (activeDoc() != nullptr && activeDoc()->isReady())));
+            break;
+
         case CommandIDs::fileExportMixdown:
             info.setInfo ("Export Mixdown", "Mix the multitrack session into a new file", "File", 0);
             info.addDefaultKeypress ('e', ctrl | juce::ModifierKeys::shiftModifier);
@@ -1393,6 +1407,7 @@ bool MainComponent::perform (const InvocationInfo& invocation)
         case CommandIDs::viewMultitrack:        setMultitrackMode (! multitrack); return true;
         case CommandIDs::multitrackSend:        sendToMultitrack(); return true;
         case CommandIDs::fileExportMixdown:     exportMixdown(); return true;
+        case CommandIDs::fileRender:            showRenderDialog(); return true;
         case CommandIDs::fileSaveSession:       saveSession (false); return true;
         case CommandIDs::fileSaveSessionAs:     saveSession (true); return true;
 

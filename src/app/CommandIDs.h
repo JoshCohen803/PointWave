@@ -52,6 +52,10 @@ enum CommandIDs : int
 
     analyzeLoudness,
 
+    viewEnvelope,
+    editApplyEnvelope,
+    editClearEnvelope,
+
     helpCheckForUpdates,
     helpAbout,
 };

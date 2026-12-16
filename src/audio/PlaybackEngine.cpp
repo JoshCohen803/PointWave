@@ -43,13 +43,25 @@ juce::String PlaybackEngine::getOutputDeviceName() const
     return "No output device";
 }
 
-void PlaybackEngine::setSource (std::shared_ptr<const AudioData> newSource)
+void PlaybackEngine::setSource (std::shared_ptr<const AudioData> newSource, std::shared_ptr<const Envelope> newEnvelope)
 {
     stop();
 
     retire (std::move (current));
     current = std::move (newSource);
     source.store (current.get());
+    setEnvelope (std::move (newEnvelope));
+}
+
+void PlaybackEngine::setEnvelope (std::shared_ptr<const Envelope> newEnvelope)
+{
+    if (newEnvelope != nullptr && newEnvelope->isEmpty())
+        newEnvelope = nullptr;
+
+    auto old = std::move (currentEnvelope);
+    currentEnvelope = std::move (newEnvelope);
+    envelope.store (currentEnvelope.get());
+    retire (std::move (old));
 }
 
 void PlaybackEngine::setMix (std::shared_ptr<const MixSnapshot> newMix)
@@ -232,7 +244,7 @@ void PlaybackEngine::audioDeviceIOCallbackWithContext (const float* const*, int,
 
             StretchReader* reader = &sourceReader;
             if (mixSrc != nullptr) { mixReader.mix = mixSrc; reader = &mixReader; }
-            else                   { sourceReader.data = src; }
+            else                   { sourceReader.data = src; sourceReader.env = envelope.load(); }
 
             while (i < numSamples && ! finished)
             {
@@ -280,6 +292,8 @@ void PlaybackEngine::audioDeviceIOCallbackWithContext (const float* const*, int,
 
             const float* srcChannels[2] = { src->buffer.getReadPointer (0),
                                             src->buffer.getReadPointer (juce::jmin (1, src->numChannels - 1)) };
+            const auto* env = envelope.load();
+            size_t envHint = 0;
 
             auto sampleAt = [n] (const float* d, juce::int64 i) noexcept
             {
@@ -298,6 +312,7 @@ void PlaybackEngine::audioDeviceIOCallbackWithContext (const float* const*, int,
 
                 const auto idx = (juce::int64) position;
                 const auto t = (float) (position - (double) idx);
+                const float gain = env != nullptr ? env->gainAt (position, envHint) : 1.0f;
 
                 for (int ch = 0; ch < juce::jmin (numOutputChannels, 2); ++ch)
                 {
@@ -306,8 +321,8 @@ void PlaybackEngine::audioDeviceIOCallbackWithContext (const float* const*, int,
 
                     // Mono files play on both channels.
                     const float* d = srcChannels[src->numChannels == 1 ? 0 : ch];
-                    outputChannelData[ch][i] = hermite (sampleAt (d, idx - 1), sampleAt (d, idx),
-                                                        sampleAt (d, idx + 1), sampleAt (d, idx + 2), t);
+                    outputChannelData[ch][i] = gain * hermite (sampleAt (d, idx - 1), sampleAt (d, idx),
+                                                               sampleAt (d, idx + 1), sampleAt (d, idx + 2), t);
                 }
 
                 position += ratio;
@@ -413,6 +428,7 @@ void PlaybackEngine::SourceReader::read (double pos, double step, float* left, f
     const auto len = data->numSamples;
     const float* l = data->buffer.getReadPointer (0);
     const float* r = data->buffer.getReadPointer (juce::jmin (1, data->numChannels - 1));
+    size_t hint = 0;
     auto at = [len] (const float* d, juce::int64 i) noexcept { return d[juce::jlimit<juce::int64> (0, len - 1, i)]; };
 
     for (int i = 0; i < n; ++i)
@@ -424,8 +440,9 @@ void PlaybackEngine::SourceReader::read (double pos, double step, float* left, f
         if (idx >= len)
             break;             // past the end: silence
         const auto t = (float) (p - (double) idx);
-        left[i]  = hermite (at (l, idx - 1), at (l, idx), at (l, idx + 1), at (l, idx + 2), t);
-        right[i] = hermite (at (r, idx - 1), at (r, idx), at (r, idx + 1), at (r, idx + 2), t);
+        const float gain = env != nullptr ? env->gainAt (p, hint) : 1.0f;
+        left[i]  = gain * hermite (at (l, idx - 1), at (l, idx), at (l, idx + 1), at (l, idx + 2), t);
+        right[i] = gain * hermite (at (r, idx - 1), at (r, idx), at (r, idx + 1), at (r, idx + 2), t);
     }
 }
 

@@ -12,6 +12,7 @@ A Windows audio editor for radio production.
 - Always-visible Volume and Speed controls beside the meters. Volume changes only what you hear (not the file or the meters) and is remembered. Speed plays from 0.5x to 3x without changing the pitch (quick buttons for 1x, 1.25x, 1.5x and 2x; double-click the slider for 1x). Both work while audio plays, in waveform and multitrack.
 - Loudness: integrated and short-term LUFS and true peak in the status bar, plus Analyze > Loudness Statistics for the whole file or a selection.
 - Editing: cut, copy, paste, delete and trim, with undo/redo (the last 200 edits per file).
+- Volume envelope (the envelope button, or E): an orange line over the waveform on its own dB scale. Click the line to add a point, drag points to ramp the level down and back up (Shift+drag changes only the level), double-click or right-click a point to remove it. You hear it straight away, even while playing; it moves with cuts and pastes, can be undone, and is written into the file when you save. Edit > Apply Volume Envelope writes it in now; Edit > Clear Volume Envelope removes it.
 - Effects (on the selection, or the whole file without one): Fade In/Out, Gain, Normalize, Loudness Normalize (LUFS target with a true-peak ceiling), Compressor, Limiter, Noise Gate, Filter/EQ (high-pass, low-pass, shelves, bell, notch), Reverb, Echo, Reverse, Invert Polarity, Remove DC Offset, Silence. Effects with settings have Preview, which loops up to 30 seconds of the processed audio while you adjust them. Long files are processed in the background (Esc cancels). Every effect can be undone.
 - Save to WAV (16-bit, 24-bit or 32-bit float) or FLAC. MP3s open fine but are saved as WAV or FLAC; MP3 export isn't available yet. Saving writes a temporary file first, so a failed save never damages the original. PointWave asks before closing a file with unsaved changes.
 - VST3 plug-ins: Settings > Plug-ins (or Effects > VST3 Plug-ins > Find Plug-ins...) scans for installed VST3 effects. They then appear under Effects > VST3 Plug-ins, grouped by maker. Each one opens in its own window with Preview (live, through the plug-in), Apply and Cancel. Plug-in settings are remembered, and applying a plug-in can be undone like any other effect.
@@ -45,6 +46,7 @@ These follow ocenaudio where it has an equivalent.
 | Zoom out fully | Ctrl+0 |
 | Zoom to selection | Ctrl+/ |
 | Scroll back / forward one screen | Page Up / Page Down |
+| Volume envelope on/off | E |
 | Waveform view / spectrogram view / multitrack | Ctrl+1 / Ctrl+2 / Ctrl+3 |
 | Send to Multitrack | Ctrl+Shift+M |
 | Export Mixdown | Ctrl+Shift+E |

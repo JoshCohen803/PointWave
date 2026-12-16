@@ -4,6 +4,7 @@
 //   PointWaveTests effects           checks the built-in effects (exit code 1 = fail)
 //   PointWaveTests multitrack        checks the multitrack mixer (exit code 1 = fail)
 //   PointWaveTests stretch           checks the playback-speed time stretcher (exit code 1 = fail)
+//   PointWaveTests envelope          checks the volume envelope (exit code 1 = fail)
 #include "analysis/Loudness.h"
 #include "tests/EffectsTest.h"
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -11,6 +12,7 @@
 
 int runMultitrackTests();
 int runStretchTests();
+int runEnvelopeTests();
 
 int main (int argc, char* argv[])
 {
@@ -18,6 +20,8 @@ int main (int argc, char* argv[])
         return runMultitrackTests() == 0 ? 0 : 1;
     if (argc >= 2 && juce::String (argv[1]) == "stretch")
         return runStretchTests() == 0 ? 0 : 1;
+    if (argc >= 2 && juce::String (argv[1]) == "envelope")
+        return runEnvelopeTests() == 0 ? 0 : 1;
 
     if (argc >= 2 && juce::String (argv[1]) == "effects")
         return runEffectTests() == 0 ? 0 : 1;

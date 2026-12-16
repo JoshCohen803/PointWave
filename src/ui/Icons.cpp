@@ -109,6 +109,17 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> area, juce::
             pen.line (8.5f, 12.0f, 15.5f, 12.0f);
             break;
 
+        case Icon::envelope:
+            // A ramp: low, rising, high, with point handles
+            pen.poly ({ { 3.0f, 17.0f }, { 8.0f, 17.0f }, { 16.0f, 7.0f }, { 21.0f, 7.0f } });
+            for (auto pt : { juce::Point<float> { 8.0f, 17.0f }, juce::Point<float> { 16.0f, 7.0f } })
+            {
+                const auto c = pen.p (pt.x, pt.y);
+                const auto rad = pen.u (2.4f);
+                g.fillEllipse (c.x - rad, c.y - rad, rad * 2.0f, rad * 2.0f);
+            }
+            break;
+
         case Icon::open:
             pen.poly ({ { 3.0f, 18.0f }, { 3.0f, 6.0f }, { 9.0f, 6.0f }, { 11.0f, 8.0f }, { 19.0f, 8.0f }, { 19.0f, 10.5f } });
             pen.poly ({ { 3.0f, 18.0f }, { 6.0f, 11.0f }, { 21.5f, 11.0f }, { 18.5f, 18.0f } }, true);

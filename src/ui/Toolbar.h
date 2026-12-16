@@ -56,6 +56,7 @@ public:
     IconButton zoomIn      { "Zoom in (Ctrl+=)", Icon::zoomIn };
     IconButton zoomOut     { "Zoom out (Ctrl+-)", Icon::zoomOut };
     IconButton zoomFit     { "Zoom to fit (Ctrl+0)", Icon::zoomFit };
+    IconButton envelope    { "Volume envelope (E): click the line to add points, drag to ramp", Icon::envelope };
     IconButton settings    { "Settings (Ctrl+,)", Icon::settings };
 
     LcdDisplay lcd;
@@ -117,6 +118,8 @@ public:
         gap (16, true);
         for (auto* b : { &undo, &redo })
             place (*b, button, button);
+        gap (16, true);
+        place (envelope, button, button);
         gap (20, false);
 
         // Transport capsule
@@ -157,7 +160,7 @@ private:
     std::vector<juce::Button*> allButtons()
     {
         return { &open, &save, &undo, &redo, &toStart, &rewind, &play, &fastForward, &toEnd, &loop,
-                 &zoomIn, &zoomOut, &zoomFit, &settings };
+                 &zoomIn, &zoomOut, &zoomFit, &settings, &envelope };
     }
 
     juce::Rectangle<int> capsule;

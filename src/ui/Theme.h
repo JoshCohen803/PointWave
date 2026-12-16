@@ -17,7 +17,7 @@ inline juce::Colour windowBg, panelBg, controlBg, menuBg, border, text, textDim,
                     lcdBg, lcdText, lcdLabel,
                     // Meter
                     meterLow, meterMid, meterHigh, meterTrack,
-                    playingDot;
+                    playingDot, envelope;
 
 inline bool darkMode = true;
 inline bool isDark() { return darkMode; }
@@ -72,6 +72,7 @@ inline void setDark (bool dark)
 
         meterTrack   = C (0xff1d2129);
         playingDot   = C (0xff3ddc84);
+        envelope     = C (0xffffc14d);
     }
     else
     {
@@ -115,6 +116,7 @@ inline void setDark (bool dark)
 
         meterTrack   = C (0xffe6e8ee);
         playingDot   = C (0xff1fae5c);
+        envelope     = C (0xffd98200);
     }
 
     meterLow  = C (0xff2fd27a);

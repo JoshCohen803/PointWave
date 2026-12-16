@@ -2,6 +2,7 @@
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <deque>
+#include "edit/Envelope.h"
 
 namespace pointwave
 {
@@ -12,6 +13,10 @@ struct EditStep
     juce::String name;
     juce::int64 start = 0;
     juce::AudioBuffer<float> removed, inserted;
+
+    // The volume envelope before and after (audio edits move it along with the samples).
+    Envelope envelopeBefore, envelopeAfter;
+    bool envelopeOnly = false; // only the envelope changed: no samples to swap
 
     juce::int64 cursorBefore = 0, selStartBefore = 0, selEndBefore = 0;
     juce::int64 cursorAfter = 0, selStartAfter = 0, selEndAfter = 0;

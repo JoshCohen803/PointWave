@@ -21,5 +21,7 @@ jobs:
         run: build/PointWaveTests_artefacts/Release/PointWaveTests.exe effects
       - name: Check multitrack mixer
         run: build/PointWaveTests_artefacts/Release/PointWaveTests.exe multitrack
+      - name: Check volume envelope
+        run: build/PointWaveTests_artefacts/Release/PointWaveTests.exe envelope
       - name: Check playback speed (time stretcher)
         run: build/PointWaveTests_artefacts/Release/PointWaveTests.exe stretch

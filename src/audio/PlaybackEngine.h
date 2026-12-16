@@ -4,6 +4,7 @@
 #include "analysis/Loudness.h"
 #include "multitrack/Session.h"
 #include "audio/TimeStretcher.h"
+#include "edit/Envelope.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -27,8 +28,11 @@ public:
     juce::AudioDeviceManager& getDeviceManager() noexcept { return deviceManager; }
     juce::String getOutputDeviceName() const;
 
-    // Message thread only. Stops playback.
-    void setSource (std::shared_ptr<const AudioData> newSource);
+    // Message thread only. Stops playback. The envelope (if any) shapes the source's volume.
+    void setSource (std::shared_ptr<const AudioData> newSource, std::shared_ptr<const Envelope> envelope = nullptr);
+
+    // Replaces the volume envelope of the current source; playback carries on. Message thread.
+    void setEnvelope (std::shared_ptr<const Envelope> envelope);
 
     // Multitrack: while a mix is set it plays instead of the source, and positions are in
     // session samples. Replacing the mix (a fader moved, a clip dragged) keeps playing. Message thread.
@@ -100,6 +104,8 @@ private:
 
     // Shared with the audio thread.
     std::atomic<const AudioData*> source { nullptr };
+    std::shared_ptr<const Envelope> currentEnvelope;   // message thread
+    std::atomic<const Envelope*> envelope { nullptr };
     std::shared_ptr<const MixSnapshot> currentMix;     // message thread
     std::atomic<const MixSnapshot*> mix { nullptr };
     juce::AudioBuffer<float> mixScratch { 2, 4096 };  // audio thread only
@@ -127,6 +133,7 @@ private:
     struct SourceReader final : StretchReader
     {
         const AudioData* data = nullptr;
+        const Envelope* env = nullptr;
         void read (double pos, double step, float* left, float* right, int n) noexcept override;
     };
     struct MixReader final : StretchReader

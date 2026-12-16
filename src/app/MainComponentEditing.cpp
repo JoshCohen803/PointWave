@@ -69,7 +69,7 @@ void MainComponent::setDocumentData (AudioDocument& doc, std::shared_ptr<const A
     if (activeDoc() == &doc)
     {
         if (! multitrack) // the mix is playing
-            engine.setSource (doc.data);
+            engine.setSource (doc.data, envelopeOf (&doc));
         waveform.documentChanged();
         updateLoopRegion();
     }
@@ -101,8 +101,12 @@ void MainComponent::applyEdit (AudioDocument& document, const juce::String& name
         step.cursorAfter = cursorAfter;
         step.selStartAfter = selStartAfter;
         step.selEndAfter = selEndAfter;
+        step.envelopeBefore = doc->envelope;
+        step.envelopeAfter = doc->envelope;
+        step.envelopeAfter.replaceRange (start, removeLength, insert.getNumSamples());
 
         auto newData = edit::replaceRange (*doc->data, start, removeLength, insert);
+        doc->envelope = step.envelopeAfter;
 
         doc->history.push (std::move (step));
         doc->processed = doc->processed || isProcessing;
@@ -129,10 +133,17 @@ void MainComponent::undo()
     try
     {
         const auto& step = doc->history.nextUndo();
-        auto newData = edit::replaceRange (*doc->data, step.start, step.inserted.getNumSamples(), step.removed);
+        doc->envelope = step.envelopeBefore;
         doc->cursor = step.cursorBefore;
         doc->selStart = step.selStartBefore;
         doc->selEnd = step.selEndBefore;
+        if (step.envelopeOnly)
+        {
+            doc->history.undo();
+            envelopeStateChanged (*doc);
+            return;
+        }
+        auto newData = edit::replaceRange (*doc->data, step.start, step.inserted.getNumSamples(), step.removed);
         doc->history.undo();
         setDocumentData (*doc, std::move (newData));
     }
@@ -154,10 +165,17 @@ void MainComponent::redo()
     try
     {
         const auto& step = doc->history.nextRedo();
-        auto newData = edit::replaceRange (*doc->data, step.start, step.removed.getNumSamples(), step.inserted);
+        doc->envelope = step.envelopeAfter;
         doc->cursor = step.cursorAfter;
         doc->selStart = step.selStartAfter;
         doc->selEnd = step.selEndAfter;
+        if (step.envelopeOnly)
+        {
+            doc->history.redo();
+            envelopeStateChanged (*doc);
+            return;
+        }
+        auto newData = edit::replaceRange (*doc->data, step.start, step.removed.getNumSamples(), step.inserted);
         doc->history.redo();
         setDocumentData (*doc, std::move (newData));
     }
@@ -420,7 +438,7 @@ void MainComponent::stopPreview()
     else
     {
         auto* doc = activeDoc();
-        engine.setSource (doc != nullptr ? doc->data : nullptr);
+        engine.setSource (doc != nullptr ? doc->data : nullptr, envelopeOf (doc));
     }
     waveform.setPlayhead (-1);
     updateLoopRegion();
@@ -611,6 +629,7 @@ void MainComponent::startSave (std::shared_ptr<AudioDocument> doc, juce::File ta
     doc->saving = true;
     doc->saveProgress = 0.0f;
     const auto data = doc->data;                  // immutable snapshot: edits can carry on meanwhile
+    const auto envelope = envelopeOf (doc.get());  // written into the file (the open document keeps its envelope)
     const auto stateId = doc->history.currentId();
     juce::Component::SafePointer<MainComponent> safeThis (this);
     auto* cancelFlag = &shuttingDown;
@@ -618,9 +637,21 @@ void MainComponent::startSave (std::shared_ptr<AudioDocument> doc, juce::File ta
     updateStatus();
     fileList.refresh();
 
-    loader.addJob ([doc, data, target, options, stateId, safeThis, cancelFlag, onDone]
+    loader.addJob ([doc, data, envelope, target, options, stateId, safeThis, cancelFlag, onDone]
     {
-        const auto error = saveAudioFile (*data, target, options, doc->saveProgress,
+        std::shared_ptr<const AudioData> toWrite = data;
+        juce::String error;
+        try
+        {
+            if (envelope != nullptr)
+                toWrite = applyEnvelope (*data, *envelope);
+        }
+        catch (const std::bad_alloc&)
+        {
+            error = "There isn't enough memory to apply the volume envelope.";
+        }
+        if (error.isEmpty())
+            error = saveAudioFile (*toWrite, target, options, doc->saveProgress,
                                           [cancelFlag] { return cancelFlag->load(); });
         if (cancelFlag->load())
             return;
@@ -795,5 +826,75 @@ void MainComponent::requestQuit()
     };
 
     (*next) (0);
+}
+
+// --- Volume envelope -----------------------------------------------------------------
+
+void MainComponent::publishEnvelope()
+{
+    auto* doc = activeDoc();
+    if (doc == nullptr || doc->envelope.isEmpty())
+        engine.setEnvelope (nullptr);
+    else
+        engine.setEnvelope (std::make_shared<const Envelope> (doc->envelope));
+}
+
+void MainComponent::envelopeStateChanged (AudioDocument& doc)
+{
+    if (activeDoc() == &doc)
+    {
+        publishEnvelope();
+        waveform.repaint();
+    }
+    fileList.refresh();
+    commands.commandStatusChanged();
+    updateStatus();
+}
+
+void MainComponent::pushEnvelopeEdit (AudioDocument& doc, const juce::String& name, const Envelope& before)
+{
+    EditStep step;
+    step.name = name;
+    step.envelopeOnly = true;
+    step.envelopeBefore = before;
+    step.envelopeAfter = doc.envelope;
+    step.cursorBefore = step.cursorAfter = doc.cursor;
+    step.selStartBefore = step.selStartAfter = doc.selStart;
+    step.selEndBefore = step.selEndAfter = doc.selEnd;
+    doc.history.push (std::move (step));
+    envelopeStateChanged (doc);
+}
+
+void MainComponent::clearEnvelope()
+{
+    auto* doc = activeDoc();
+    if (! canEdit() || doc->envelope.isEmpty())
+        return;
+    const auto before = doc->envelope;
+    doc->envelope = {};
+    pushEnvelopeEdit (*doc, "Clear Volume Envelope", before);
+}
+
+void MainComponent::applyEnvelopeToAudio()
+{
+    auto* doc = activeDoc();
+    if (! canEdit() || doc->envelope.isEmpty())
+        return;
+
+    try
+    {
+        // Write the envelope into the samples as one undoable edit, then drop it.
+        const auto rendered = applyEnvelope (*doc->data, doc->envelope);
+        const auto n = doc->getNumSamples();
+        applyEdit (*doc, "Apply Volume Envelope", 0, n, rendered->buffer, doc->cursor, doc->selStart, doc->selEnd, true);
+        auto& step = const_cast<EditStep&> (doc->history.nextUndo());
+        step.envelopeAfter = {};
+        doc->envelope = {};
+        envelopeStateChanged (*doc);
+    }
+    catch (const std::bad_alloc&)
+    {
+        showEditError ("There isn't enough memory to apply the volume envelope.");
+    }
 }
 } // namespace pointwave

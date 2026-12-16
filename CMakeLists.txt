@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.24)
 # The ONE version number for PointWave. The app, the installer and the git
 # tag (vX.Y.Z) all come from this. See RELEASING.md.
 # ---------------------------------------------------------------------------
-project(PointWave VERSION 6.1.0 LANGUAGES C CXX)
+project(PointWave VERSION 6.2.0 LANGUAGES C CXX)
 
 # GitHub "owner/repo" the in-app updater checks for new releases.
 set(POINTWAVE_GITHUB_REPO "JoshCohen803/PointWave")
@@ -47,6 +47,7 @@ target_sources(PointWave PRIVATE
     src/plugins/PluginHost.cpp
     src/audio/AudioWriter.cpp
     src/edit/EditOps.cpp
+    src/edit/Envelope.cpp
     src/effects/Dynamics.cpp
     src/effects/Effects.cpp
     src/analysis/Loudness.cpp
@@ -117,10 +118,10 @@ endif()
 
 # --- Command-line checks -------------------------------------------------------
 juce_add_console_app(PointWaveTests PRODUCT_NAME "PointWaveTests")
-target_sources(PointWaveTests PRIVATE tests/AnalyzeTool.cpp tests/EffectsTest.cpp tests/MultitrackTest.cpp tests/StretchTest.cpp
+target_sources(PointWaveTests PRIVATE tests/AnalyzeTool.cpp tests/EffectsTest.cpp tests/MultitrackTest.cpp tests/StretchTest.cpp tests/EnvelopeTest.cpp
                                       src/audio/TimeStretcher.cpp src/analysis/Loudness.cpp
                                       src/audio/AudioData.cpp src/multitrack/Session.cpp
-                                      src/multitrack/SessionFile.cpp src/audio/AudioWriter.cpp src/edit/EditOps.cpp
+                                      src/multitrack/SessionFile.cpp src/audio/AudioWriter.cpp src/edit/EditOps.cpp src/edit/Envelope.cpp
                                       src/effects/Effects.cpp src/effects/Dynamics.cpp)
 target_include_directories(PointWaveTests PRIVATE src ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(PointWaveTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_MP3AUDIOFORMAT=1)

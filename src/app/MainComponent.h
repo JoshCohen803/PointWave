@@ -100,6 +100,16 @@ private:
     void applyEdit (AudioDocument& doc, const juce::String& name, juce::int64 start, juce::int64 removeLength,
                     const juce::AudioBuffer<float>& insert, juce::int64 cursorAfter,
                     juce::int64 selStartAfter, juce::int64 selEndAfter, bool isProcessing);
+    // Volume envelope (MainComponentEditing.cpp).
+    static std::shared_ptr<const Envelope> envelopeOf (const AudioDocument* d)
+    {
+        return d != nullptr && ! d->envelope.isEmpty() ? std::make_shared<const Envelope> (d->envelope) : nullptr;
+    }
+    void publishEnvelope();
+    void envelopeStateChanged (AudioDocument&);
+    void pushEnvelopeEdit (AudioDocument&, const juce::String& name, const Envelope& before);
+    void clearEnvelope();
+    void applyEnvelopeToAudio();
     void undo();
     void redo();
     void copySelection();

@@ -3,6 +3,7 @@
 #include "audio/AudioDocument.h"
 #include "ui/SpectrogramRenderer.h"
 #include "ui/Theme.h"
+#include "edit/Envelope.h"
 
 namespace pointwave
 {
@@ -34,6 +35,13 @@ public:
     std::function<void (juce::int64)> onCursorSet;   // single click: move cursor/playhead
     std::function<void()> onSelectionChanged;        // drag-select or select-all
 
+    // Volume envelope editing: click the line to add a point, drag points, double-click or
+    // right-click a point to remove it. Shift+drag changes only the level.
+    void setEnvelopeMode (bool on);
+    bool isEnvelopeMode() const noexcept { return envelopeMode; }
+    std::function<void()> onEnvelopeChanging;                                    // while dragging (to hear it live)
+    std::function<void (const juce::String& name, const Envelope& before)> onEnvelopeEdited; // one undo step
+
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -43,7 +51,7 @@ public:
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
 private:
-    enum class DragMode { none, select, overview };
+    enum class DragMode { none, select, overview, envelope };
 
     void scrollBarMoved (juce::ScrollBar*, double newRangeStart) override;
 
@@ -55,6 +63,16 @@ private:
     void paintLaneOverlays (juce::Graphics&, int channel, juce::Rectangle<int> lane);
     void paintRuler (juce::Graphics&);
     void paintEmpty (juce::Graphics&);
+    void paintEnvelope (juce::Graphics&, juce::Rectangle<int> lane);
+
+    float envelopeYForGain (float gain, juce::Rectangle<int> lane) const;
+    float envelopeGainForY (float y, juce::Rectangle<int> lane) const;
+    int laneAt (juce::Point<int>) const;
+    int envelopePointAt (juce::Point<int>) const;
+    bool isNearEnvelopeLine (juce::Point<int>) const;
+    bool envelopeMouseDown (const juce::MouseEvent&);
+    void envelopeMouseDrag (const juce::MouseEvent&);
+    void envelopeChanged (const juce::String& name);
 
     juce::Rectangle<int> laneBounds (int channel) const;
     double getFitSamplesPerPixel() const;
@@ -76,6 +94,12 @@ private:
     DragMode dragMode = DragMode::none;
     juce::int64 dragAnchor = 0;
     bool dragMoved = false;
+
+    bool envelopeMode = false;
+    int envDragIndex = -1, envHoverIndex = -1, envDragLane = 0;
+    bool envAdded = false;
+    Envelope envBefore;
+    static constexpr float envelopeMargin = 6.0f;
 
     bool spectrogram = false;
     std::unique_ptr<SpectrogramRenderer> spectro;

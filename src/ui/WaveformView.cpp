@@ -554,6 +554,8 @@ void WaveformView::paintLane (juce::Graphics& g, int channel, juce::Rectangle<in
     {
         // Filled min/max column per pixel, drawn with a vertical gradient (bright core, deeper edges).
         juce::Path normal, selected;
+        const auto& env = doc->envelope;
+        size_t envHint = 0;
         for (int x = clip.getX(); x < clip.getRight(); ++x)
         {
             const auto s0 = doc->viewStart + (double) (x - wavesArea.getX()) * spp;
@@ -563,7 +565,13 @@ void WaveformView::paintLane (juce::Graphics& g, int channel, juce::Rectangle<in
                 continue;
             const auto a = (juce::int64) s0;
             const auto b = juce::jmax ((juce::int64) (s0 + spp), a + 1);
-            const auto mm = data.getMinMax (channel, a, b);
+            auto mm = data.getMinMax (channel, a, b);
+            if (! env.isEmpty())
+            {
+                const auto gain = env.gainAt (s0, envHint);
+                mm.lo *= gain;
+                mm.hi *= gain;
+            }
 
             const bool inSel = hasSel && (float) x >= selX1 && (float) x < selX2;
             const auto y1 = cy - mm.hi * half, y2 = cy - mm.lo * half;
@@ -587,7 +595,7 @@ void WaveformView::paintLane (juce::Graphics& g, int channel, juce::Rectangle<in
         juce::Path path;
         for (auto s = first; s <= last; ++s)
         {
-            const juce::Point<float> p (xForSample ((double) s), cy - samples[s] * half);
+            const juce::Point<float> p (xForSample ((double) s), cy - samples[s] * doc->envelope.gainAt ((double) s) * half);
             if (s == first) path.startNewSubPath (p);
             else            path.lineTo (p);
         }
@@ -609,6 +617,7 @@ void WaveformView::paintLane (juce::Graphics& g, int channel, juce::Rectangle<in
         g.fillRect (selX2 - 0.5f, (float) lane.getY(), 1.0f, (float) lane.getHeight());
     }
 
+    paintEnvelope (g, lane);
     paintLaneOverlays (g, channel, lane);
 }
 
@@ -743,6 +752,231 @@ void WaveformView::paintRuler (juce::Graphics& g)
     }
 }
 
+// --- Volume envelope -----------------------------------------------------------------
+
+void WaveformView::setEnvelopeMode (bool on)
+{
+    envelopeMode = on;
+    envDragIndex = -1;
+    repaint();
+}
+
+float WaveformView::envelopeYForGain (float gain, juce::Rectangle<int> lane) const
+{
+    // On the waveform's own amplitude scale: full volume on the +0 line, silence at the centre.
+    // This is the upper line; the lower one mirrors it.
+    const auto half = (float) lane.getHeight() * 0.5f - envelopeMargin;
+    return (float) lane.getCentreY() - juce::jlimit (0.0f, Envelope::maxGain, gain) * half;
+}
+
+float WaveformView::envelopeGainForY (float y, juce::Rectangle<int> lane) const
+{
+    const auto half = juce::jmax (1.0f, (float) lane.getHeight() * 0.5f - envelopeMargin);
+    auto gain = juce::jlimit (0.0f, Envelope::maxGain, std::abs ((float) lane.getCentreY() - y) / half);
+    if (gain > 0.985f) gain = 1.0f;   // snap to full volume
+    if (gain < 0.01f)  gain = 0.0f;   // and to silence
+    return gain;
+}
+
+int WaveformView::laneAt (juce::Point<int> p) const
+{
+    if (doc == nullptr || ! doc->isReady() || ! wavesArea.contains (p))
+        return -1;
+    for (int ch = 0; ch < doc->data->numChannels; ++ch)
+        if (laneBounds (ch).contains (p))
+            return ch;
+    return -1;
+}
+
+int WaveformView::envelopePointAt (juce::Point<int> p) const
+{
+    const int ch = laneAt (p);
+    if (ch < 0)
+        return -1;
+    const auto lane = laneBounds (ch);
+    const auto& pts = doc->envelope.points;
+    int best = -1;
+    float bestDist = 8.0f;
+    for (int i = 0; i < (int) pts.size(); ++i)
+    {
+        const auto px = xForSample ((double) pts[(size_t) i].sample);
+        const auto py = envelopeYForGain (pts[(size_t) i].gain, lane);
+        const auto mirrored = 2.0f * (float) lane.getCentreY() - py;
+        const auto d = juce::jmin (juce::Point<float> (px, py).getDistanceFrom (p.toFloat()),
+                                   juce::Point<float> (px, mirrored).getDistanceFrom (p.toFloat()));
+        if (d < bestDist) { bestDist = d; best = i; }
+    }
+    return best;
+}
+
+bool WaveformView::isNearEnvelopeLine (juce::Point<int> p) const
+{
+    const int ch = laneAt (p);
+    if (ch < 0)
+        return false;
+    const auto lane = laneBounds (ch);
+    const auto y = envelopeYForGain (doc->envelope.gainAt ((double) sampleForX ((float) p.x)), lane);
+    const auto mirrored = 2.0f * (float) lane.getCentreY() - y;
+    return std::abs (y - (float) p.y) <= 7.0f || std::abs (mirrored - (float) p.y) <= 7.0f;
+}
+
+void WaveformView::paintEnvelope (juce::Graphics& g, juce::Rectangle<int> lane)
+{
+    const auto& env = doc->envelope;
+    if (env.isEmpty() && ! envelopeMode)
+        return;
+
+    const juce::Graphics::ScopedSaveState state (g);
+    g.reduceClipRegion (lane);
+
+    const auto colour = theme::envelope;
+    const float alpha = envelopeMode ? 1.0f : 0.6f;
+    const auto cy = (float) lane.getCentreY();
+    const auto x0 = (float) lane.getX(), x1 = (float) lane.getRight();
+
+    // The upper line, straight between points and flat before the first / after the last.
+    juce::Path upper;
+    upper.startNewSubPath (x0, envelopeYForGain (env.gainAt ((double) sampleForX (x0)), lane));
+    for (const auto& p : env.points)
+    {
+        const auto x = xForSample ((double) p.sample);
+        if (x > x0 && x < x1)
+            upper.lineTo (x, envelopeYForGain (p.gain, lane));
+    }
+    upper.lineTo (x1, envelopeYForGain (env.gainAt ((double) sampleForX (x1)), lane));
+
+    juce::Path lower (upper);
+    lower.applyTransform (juce::AffineTransform::verticalFlip (2.0f * cy));
+
+    // Shade what the envelope turns down (outside the lines).
+    if (! env.isEmpty())
+    {
+        juce::Path shade (upper);
+        shade.lineTo (x1, (float) lane.getY());
+        shade.lineTo (x0, (float) lane.getY());
+        shade.closeSubPath();
+        juce::Path shadeLow (shade);
+        shadeLow.applyTransform (juce::AffineTransform::verticalFlip (2.0f * cy));
+        g.setColour (colour.withAlpha (0.07f * alpha));
+        g.fillPath (shade);
+        g.fillPath (shadeLow);
+    }
+
+    g.setColour (colour.withAlpha (alpha));
+    const juce::PathStrokeType stroke (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+    g.strokePath (upper, stroke);
+    g.strokePath (lower, stroke);
+
+    for (int i = 0; i < (int) env.points.size(); ++i)
+    {
+        const auto& p = env.points[(size_t) i];
+        const auto x = xForSample ((double) p.sample);
+        if (x < x0 - 8.0f || x > x1 + 8.0f)
+            continue;
+        const auto y = envelopeYForGain (p.gain, lane);
+        const bool hot = i == envDragIndex || i == envHoverIndex;
+        const float r = hot ? 6.0f : 4.5f;
+        for (auto py : { y, 2.0f * cy - y })
+        {
+            g.setColour (theme::waveBg);
+            g.fillEllipse (x - r - 1.5f, py - r - 1.5f, (r + 1.5f) * 2.0f, (r + 1.5f) * 2.0f);
+            g.setColour (colour.withAlpha (alpha));
+            g.fillEllipse (x - r, py - r, r * 2.0f, r * 2.0f);
+        }
+
+        if (i == envDragIndex)
+        {
+            const auto db = p.gain <= 0.0f ? juce::String ("-inf dB")
+                                           : juce::String (juce::Decibels::gainToDecibels (p.gain), 1) + " dB";
+            const auto text = db + "   " + formatTimeShort ((double) p.sample / doc->getSampleRate(), 2);
+            g.setFont (theme::semiboldFont (12.5f));
+            const auto w = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), text) + 16.0f;
+            auto bubble = juce::Rectangle<float> (x + 10.0f, y - 30.0f, w, 22.0f);
+            if (bubble.getRight() > x1) bubble.setX (x - 10.0f - w);
+            if (bubble.getY() < (float) lane.getY()) bubble.setY (y + 10.0f);
+            g.setColour (theme::menuBg);
+            g.fillRoundedRectangle (bubble, theme::radiusSmall);
+            g.setColour (theme::text);
+            g.drawText (text, bubble, juce::Justification::centred);
+        }
+    }
+}
+
+bool WaveformView::envelopeMouseDown (const juce::MouseEvent& e)
+{
+    if (! envelopeMode || spectrogram)
+        return false;
+
+    const auto p = e.getPosition();
+    const int ch = laneAt (p);
+    if (ch < 0)
+        return false;
+
+    int index = envelopePointAt (p);
+
+    // Right-click or double-click on a point removes it.
+    if (index >= 0 && (e.mods.isPopupMenu() || e.getNumberOfClicks() >= 2))
+    {
+        envBefore = doc->envelope;
+        doc->envelope.points.erase (doc->envelope.points.begin() + index);
+        envHoverIndex = -1;
+        envelopeChanged ("Delete Envelope Point");
+        return true;
+    }
+    if (e.mods.isPopupMenu())
+        return true;
+
+    if (index < 0)
+    {
+        if (! isNearEnvelopeLine (p))
+            return false;
+        // Click on the line: add a point there, keeping the level where it was.
+        envBefore = doc->envelope;
+        const auto s = juce::jlimit<juce::int64> (0, doc->getNumSamples(), sampleForX ((float) p.x));
+        index = doc->envelope.add (s, doc->envelope.gainAt ((double) s));
+        envAdded = true;
+    }
+    else
+    {
+        envBefore = doc->envelope;
+        envAdded = false;
+    }
+
+    envDragIndex = index;
+    envDragLane = ch;
+    dragMode = DragMode::envelope;
+    repaint();
+    if (onEnvelopeChanging != nullptr)
+        onEnvelopeChanging();
+    return true;
+}
+
+void WaveformView::envelopeMouseDrag (const juce::MouseEvent& e)
+{
+    auto& pts = doc->envelope.points;
+    if (! juce::isPositiveAndBelow (envDragIndex, (int) pts.size()))
+        return;
+
+    // Move between the neighbouring points (never past them), and up/down for the level.
+    const auto lo = envDragIndex > 0 ? pts[(size_t) envDragIndex - 1].sample : (juce::int64) 0;
+    const auto hi = envDragIndex + 1 < (int) pts.size() ? pts[(size_t) envDragIndex + 1].sample : doc->getNumSamples();
+    auto& point = pts[(size_t) envDragIndex];
+    if (! e.mods.isShiftDown()) // Shift: change only the level
+        point.sample = juce::jlimit (lo, hi, sampleForX ((float) e.x));
+    point.gain = envelopeGainForY ((float) e.y, laneBounds (envDragLane));
+
+    repaint();
+    if (onEnvelopeChanging != nullptr)
+        onEnvelopeChanging();
+}
+
+void WaveformView::envelopeChanged (const juce::String& name)
+{
+    repaint();
+    if (onEnvelopeEdited != nullptr && ! (doc->envelope == envBefore))
+        onEnvelopeEdited (name, envBefore);
+}
+
 // --- Mouse ---------------------------------------------------------------------------
 
 void WaveformView::centreOverviewAt (int x)
@@ -761,6 +995,9 @@ void WaveformView::mouseDown (const juce::MouseEvent& e)
         return;
 
     const auto p = e.getPosition();
+
+    if (envelopeMouseDown (e))
+        return;
 
     if (overviewArea.contains (p))
     {
@@ -798,6 +1035,12 @@ void WaveformView::mouseDrag (const juce::MouseEvent& e)
     if (doc == nullptr || ! doc->isReady())
         return;
 
+    if (dragMode == DragMode::envelope)
+    {
+        envelopeMouseDrag (e);
+        return;
+    }
+
     if (dragMode == DragMode::overview)
     {
         centreOverviewAt (e.x);
@@ -834,6 +1077,14 @@ void WaveformView::mouseDrag (const juce::MouseEvent& e)
 
 void WaveformView::mouseUp (const juce::MouseEvent&)
 {
+    if (dragMode == DragMode::envelope)
+    {
+        dragMode = DragMode::none;
+        envDragIndex = -1;
+        envelopeChanged (envAdded ? "Add Envelope Point" : "Move Envelope Point");
+        return;
+    }
+
     if (dragMode == DragMode::select && ! dragMoved && doc != nullptr && doc->isReady())
     {
         doc->clearSelection();
@@ -847,6 +1098,26 @@ void WaveformView::mouseUp (const juce::MouseEvent&)
 
 void WaveformView::mouseMove (const juce::MouseEvent& e)
 {
+    if (envelopeMode && ! spectrogram && doc != nullptr && doc->isReady())
+    {
+        const int hover = envelopePointAt (e.getPosition());
+        if (hover != envHoverIndex)
+        {
+            envHoverIndex = hover;
+            repaint (wavesArea);
+        }
+        if (hover >= 0)
+        {
+            setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+            return;
+        }
+        if (isNearEnvelopeLine (e.getPosition()))
+        {
+            setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            return;
+        }
+    }
+
     const bool overWaves = wavesArea.contains (e.getPosition()) || rulerArea.contains (e.getPosition());
     setMouseCursor (overWaves && doc != nullptr && doc->isReady() ? juce::MouseCursor::IBeamCursor
                                                                   : juce::MouseCursor::NormalCursor);

@@ -25,6 +25,8 @@ struct AudioDocument
 
     std::optional<LoudnessStats> loudness; // whole-file loudness, once analysed
 
+    Envelope envelope;               // volume envelope: heard live, written into the file on save
+
     UndoHistory history;
     bool untitled = false;           // made in PointWave (a mixdown): never saved, so Save asks for a name
     bool processed = false;          // samples changed by processing (fades etc.): dither when saving to 16-bit

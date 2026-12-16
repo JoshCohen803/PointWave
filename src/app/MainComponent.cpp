@@ -60,6 +60,7 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
     bind (toolbar.open, CommandIDs::fileOpen);
     bind (toolbar.save, CommandIDs::fileSave);
     bind (toolbar.undo, CommandIDs::editUndo);
+    bind (toolbar.envelope, CommandIDs::viewEnvelope);
     bind (toolbar.redo, CommandIDs::editRedo);
     bind (toolbar.toStart, CommandIDs::transportGoToStart);
     bind (toolbar.rewind, CommandIDs::transportRewind);
@@ -97,6 +98,12 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
         updateLcd();
     };
     waveform.onSelectionChanged = [this] { updateLoopRegion(); updateLcd(); updateStatus(); };
+    waveform.onEnvelopeChanging = [this] { publishEnvelope(); };
+    waveform.onEnvelopeEdited = [this] (const juce::String& name, const Envelope& before)
+    {
+        if (auto* doc = activeDoc())
+            pushEnvelopeEdit (*doc, name, before);
+    };
 
     waveform.setSpectrogram (appProperties.getUserSettings()->getBoolValue ("spectrogram", false));
     applyThemeColours (appProperties.getUserSettings()->getBoolValue ("darkTheme", true));
@@ -190,6 +197,7 @@ void MainComponent::updateViewButtons()
     toolbar.waveformMode.setToggleState (! multitrack && ! waveform.isSpectrogram(), juce::dontSendNotification);
     toolbar.spectrogramMode.setToggleState (! multitrack && waveform.isSpectrogram(), juce::dontSendNotification);
     toolbar.multitrackMode.setToggleState (multitrack, juce::dontSendNotification);
+    toolbar.envelope.setToggleState (! multitrack && waveform.isEnvelopeMode(), juce::dontSendNotification);
 
     // Toolbar buttons follow their commands' enabled state.
     auto commandEnabled = [this] (juce::CommandID id)
@@ -294,7 +302,7 @@ void MainComponent::onLoadFinished (const std::shared_ptr<AudioDocument>& doc, L
     if (activeDoc() == doc.get())
     {
         if (! multitrack) // the mix is playing
-            engine.setSource (doc->data);
+            engine.setSource (doc->data, envelopeOf (doc.get()));
         waveform.documentChanged();
         updateLoopRegion();
     }
@@ -393,7 +401,7 @@ void MainComponent::setActive (int index)
     active = juce::isPositiveAndBelow (index, (int) docs.size()) ? index : -1;
     auto doc = active >= 0 ? docs[(size_t) active] : nullptr;
 
-    engine.setSource (doc != nullptr ? doc->data : nullptr);
+    engine.setSource (doc != nullptr ? doc->data : nullptr, envelopeOf (doc.get()));
     waveform.setDocument (doc);
     fileList.setActiveIndex (active);
     meter.reset();
@@ -932,6 +940,9 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             menu.addCommandItem (&commands, CommandIDs::editDelete);
             menu.addCommandItem (&commands, CommandIDs::editTrim);
             menu.addSeparator();
+            menu.addCommandItem (&commands, CommandIDs::editApplyEnvelope);
+            menu.addCommandItem (&commands, CommandIDs::editClearEnvelope);
+            menu.addSeparator();
             menu.addCommandItem (&commands, CommandIDs::editSelectAll);
             menu.addCommandItem (&commands, CommandIDs::editSelectNone);
             menu.addSeparator();
@@ -948,6 +959,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             menu.addCommandItem (&commands, CommandIDs::viewSpectrogram);
             menu.addCommandItem (&commands, CommandIDs::viewMultitrack);
             menu.addSeparator();
+            menu.addCommandItem (&commands, CommandIDs::viewEnvelope);
             menu.addCommandItem (&commands, CommandIDs::viewDarkTheme);
             break;
 
@@ -1017,6 +1029,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                   CommandIDs::transportPlayStop, CommandIDs::transportStop,
                   CommandIDs::transportRewind, CommandIDs::transportFastForward,
                   CommandIDs::transportGoToStart, CommandIDs::transportGoToEnd, CommandIDs::transportLoop,
+                  CommandIDs::viewEnvelope, CommandIDs::editApplyEnvelope, CommandIDs::editClearEnvelope,
                   CommandIDs::analyzeLoudness, CommandIDs::helpCheckForUpdates, CommandIDs::helpAbout });
 
     for (size_t i = 0; i < builtInEffects().size(); ++i)
@@ -1120,6 +1133,23 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setInfo ("Trim", "Keep only the selection", "Edit", 0);
             info.addDefaultKeypress ('t', ctrl);
             info.setActive (canEdit() && activeDoc()->hasSelection());
+            break;
+
+        case CommandIDs::viewEnvelope:
+            info.setInfo ("Volume Envelope", "Show and edit the volume envelope: click the line to add points, drag them to ramp the level", "View", 0);
+            info.addDefaultKeypress ('e', 0);
+            info.setActive (! multitrack && activeDoc() != nullptr && activeDoc()->isReady());
+            info.setTicked (! multitrack && waveform.isEnvelopeMode());
+            break;
+
+        case CommandIDs::editApplyEnvelope:
+            info.setInfo ("Apply Volume Envelope", "Write the envelope into the audio now", "Edit", 0);
+            info.setActive (canEdit() && ! activeDoc()->envelope.isEmpty());
+            break;
+
+        case CommandIDs::editClearEnvelope:
+            info.setInfo ("Clear Volume Envelope", "Remove all envelope points", "Edit", 0);
+            info.setActive (canEdit() && ! activeDoc()->envelope.isEmpty());
             break;
 
         case CommandIDs::editSelectAll:
@@ -1335,6 +1365,15 @@ bool MainComponent::perform (const InvocationInfo& invocation)
         case CommandIDs::editPaste:             paste(); return true;
         case CommandIDs::editDelete:            if (multitrack) deleteSelectedClip(); else deleteSelection(); return true;
         case CommandIDs::editTrim:              trimToSelection(); return true;
+        case CommandIDs::viewEnvelope:
+            if (multitrack)
+                setMultitrackMode (false);
+            waveform.setEnvelopeMode (! waveform.isEnvelopeMode());
+            updateViewButtons();
+            commands.commandStatusChanged();
+            return true;
+        case CommandIDs::editApplyEnvelope:     applyEnvelopeToAudio(); return true;
+        case CommandIDs::editClearEnvelope:     clearEnvelope(); return true;
         case CommandIDs::editSelectAll:         selectAll(); return true;
         case CommandIDs::editSelectNone:        selectNone(); return true;
         case CommandIDs::editSettings:          showSettings(); return true;

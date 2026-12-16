@@ -88,7 +88,7 @@ void MainComponent::setMultitrackMode (bool on)
         {
             engine.setMix (nullptr);
             auto* doc = activeDoc();
-            engine.setSource (doc != nullptr ? doc->data : nullptr);
+            engine.setSource (doc != nullptr ? doc->data : nullptr, envelopeOf (doc));
         }
 
         waveform.setVisible (! on);

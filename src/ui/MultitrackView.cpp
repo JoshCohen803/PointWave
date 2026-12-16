@@ -1,4 +1,5 @@
 #include "ui/MultitrackView.h"
+#include "ui/WheelZoom.h"
 #include "util/TimeFormat.h"
 
 namespace pointwave
@@ -192,6 +193,7 @@ private:
         s.setSliderStyle (juce::Slider::LinearHorizontal);
         s.setTextBoxStyle (juce::Slider::TextBoxRight, false, 62, 20);
         s.setRange (min, max, step);
+        s.setScrollWheelEnabled (false); // the wheel scrolls the track list instead
         s.setDoubleClickReturnValue (true, reset);
         s.setWantsKeyboardFocus (false);
         s.onDragStart = [this, &s] { draggingSlider = &s; };
@@ -668,27 +670,32 @@ void MultitrackView::mouseMove (const juce::MouseEvent& e)
 
 void MultitrackView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
-    if (e.mods.isCommandDown())
+    // Over the lanes the wheel zooms around the mouse. Shift+wheel (or a sideways swipe) scrolls
+    // in time; over the track headers, or with Ctrl, the wheel scrolls the tracks up and down.
+    const bool horizontalGesture = std::abs (wheel.deltaX) > std::abs (wheel.deltaY);
+    const bool overHeaders = e.x < lanesArea.getX();
+
+    if (e.mods.isShiftDown() || horizontalGesture)
+    {
+        const auto delta = horizontalGesture ? wheel.deltaX : wheel.deltaY;
+        viewStart -= (double) delta * secondsPerPixel * lanesArea.getWidth() * 0.5;
+        fit = false;
+    }
+    else if (overHeaders || e.mods.isCommandDown())
+    {
+        scrollY -= juce::roundToInt (wheel.deltaY * 240.0f);
+        clampView();
+        layoutHeaders();
+    }
+    else
     {
         if (wheel.deltaY == 0.0f)
             return;
         const auto x = juce::jlimit ((float) lanesArea.getX(), (float) lanesArea.getRight(), (float) e.x);
         const auto anchor = secondsForX (x);
-        secondsPerPixel *= wheel.deltaY > 0.0f ? 0.8 : 1.25;
+        secondsPerPixel *= zoomFactorForWheel (wheel.deltaY);
         viewStart = anchor - (double) (x - (float) lanesArea.getX()) * secondsPerPixel;
         fit = false;
-    }
-    else if (e.mods.isShiftDown() || std::abs (wheel.deltaX) > std::abs (wheel.deltaY))
-    {
-        const auto delta = std::abs (wheel.deltaX) > std::abs (wheel.deltaY) ? wheel.deltaX : wheel.deltaY;
-        viewStart -= (double) delta * secondsPerPixel * lanesArea.getWidth() * 0.5;
-        fit = false;
-    }
-    else
-    {
-        scrollY -= juce::roundToInt (wheel.deltaY * 240.0f);
-        clampView();
-        layoutHeaders();
     }
     clampView();
     updateScrollBars();
@@ -860,12 +867,12 @@ void MultitrackView::paintClip (juce::Graphics& g, int trackIndex, const Track& 
     // Body and title strip
     g.setColour (colour.withAlpha ((isSelected ? 0.30f : 0.18f) * alpha));
     g.fillRect (box);
-    const auto title = box.withHeight (20.0f);
+    const auto title = box.withHeight (23.0f);
     g.setColour (colour.withAlpha ((isSelected ? 0.95f : 0.75f) * alpha));
     g.fillRect (title);
 
     // Waveform (both channels folded together), drawn at the track's volume.
-    const auto body = box.withTrimmedTop (21.0f).reduced (0.0f, 3.0f);
+    const auto body = box.withTrimmedTop (24.0f).reduced (0.0f, 3.0f);
     const auto& data = *clip.data;
     const float gain = track.gainDb <= Track::minGainDb ? 0.0f : juce::Decibels::decibelsToGain (track.gainDb);
     const auto mid = body.getCentreY();
@@ -902,7 +909,7 @@ void MultitrackView::paintClip (juce::Graphics& g, int trackIndex, const Track& 
     g.fillPath (columns);
 
     g.setColour (juce::Colours::white.withAlpha (0.95f * alpha));
-    g.setFont (theme::semiboldFont (12.5f));
+    g.setFont (theme::semiboldFont (14.0f));
     const auto textArea = title.withLeft (juce::jmax (title.getX(), (float) lanesArea.getX())).reduced (8.0f, 0.0f);
     g.drawText (clip.name, textArea, juce::Justification::centredLeft, true);
 

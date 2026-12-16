@@ -53,6 +53,7 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
     addAndMakeVisible (fileList);
     addAndMakeVisible (waveform);
     addAndMakeVisible (meter);
+    addAndMakeVisible (outputPanel);
     addAndMakeVisible (statusBar);
 
     auto bind = [this] (juce::Button& b, juce::CommandID id) { b.onClick = [this, id] { commands.invokeDirectly (id, true); }; };
@@ -100,6 +101,15 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
     waveform.setSpectrogram (appProperties.getUserSettings()->getBoolValue ("spectrogram", false));
     applyThemeColours (appProperties.getUserSettings()->getBoolValue ("darkTheme", true));
     AppearanceSettingsPage::applySavedScale (*appProperties.getUserSettings());
+
+    // Playback volume and speed (volume is remembered; speed always starts at 1x).
+    outputPanel.onVolumeChange = [this] (double dB)
+    {
+        engine.setVolume (OutputPanel::gainForDb (dB));
+        appProperties.getUserSettings()->setValue ("playbackVolumeDb", dB);
+    };
+    outputPanel.onSpeedChange = [this] (double x) { engine.setSpeed (x); };
+    outputPanel.setVolumeDb (appProperties.getUserSettings()->getDoubleValue ("playbackVolumeDb", 0.0));
     setupMultitrack();
 
     addChildComponent (updateBar);
@@ -164,9 +174,12 @@ void MainComponent::resized()
 
     // Cards on the window background, with even gutters.
     r.reduce (10, 2);
-    fileList.setBounds (r.removeFromLeft (juce::jlimit (220, 300, getWidth() / 5)));
+    fileList.setBounds (r.removeFromLeft (juce::jlimit (250, 340, getWidth() / 5)));
     r.removeFromLeft (10);
-    meter.setBounds (r.removeFromRight (92));
+    auto side = r.removeFromRight (164);
+    outputPanel.setBounds (side.removeFromBottom (OutputPanel::preferredHeight));
+    side.removeFromBottom (10);
+    meter.setBounds (side);
     r.removeFromRight (10);
     waveform.setBounds (r);
     multitrackView.setBounds (r);

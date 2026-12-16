@@ -7,6 +7,7 @@
 #include "audio/PlaybackEngine.h"
 #include "ui/FileList.h"
 #include "ui/LevelMeter.h"
+#include "ui/OutputPanel.h"
 #include "ui/StatusBar.h"
 #include "ui/Toolbar.h"
 #include "ui/UpdateBar.h"
@@ -197,6 +198,7 @@ private:
     juce::File sessionFile;              // where the session was last saved or opened from
     int sessionVersion = 0, sessionSavedVersion = 0;
     LevelMeter meter;
+    OutputPanel outputPanel;
     StatusBar statusBar;
     juce::TooltipWindow tooltips { this, 600 };
 

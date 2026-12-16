@@ -6,7 +6,7 @@ namespace pointwave
 namespace
 {
 constexpr int headerHeight = 48;
-constexpr int rowHeight = 62;
+constexpr int rowHeight = 70;
 
 // The file's own waveform, in miniature (or a placeholder while it loads).
 void drawThumbnail (juce::Graphics& g, juce::Rectangle<float> r, const AudioDocument& doc)
@@ -153,7 +153,7 @@ void FileList::paintListBoxItem (int row, juce::Graphics& g, int width, int heig
     // Name (with * when edited)
     auto nameRow = r.removeFromTop (r.getHeight() / 2);
     g.setColour (theme::text);
-    g.setFont (theme::semiboldFont (14.0f));
+    g.setFont (theme::semiboldFont (16.5f));
     g.drawText (doc.file.getFileName() + (doc.isReady() && doc.isModified() ? "  *" : ""), nameRow,
                 juce::Justification::bottomLeft, true);
 
@@ -172,8 +172,8 @@ void FileList::paintListBoxItem (int row, juce::Graphics& g, int width, int heig
     else if (doc.loading)
         detail = "Loading... " + juce::String (juce::roundToInt (doc.loadProgress.load() * 100.0f)) + "%";
 
-    auto detailRow = r.withTrimmedTop (3);
-    g.setFont (theme::uiFont (12.5f));
+    auto detailRow = r.withTrimmedTop (4);
+    g.setFont (theme::uiFont (13.5f));
 
     if (detail.isEmpty() && doc.data != nullptr)
     {
@@ -191,9 +191,9 @@ void FileList::paintListBoxItem (int row, juce::Graphics& g, int width, int heig
         const auto khz = doc.data->sampleRate / 1000.0;
         detail = formatTimeShort (doc.data->getLengthSeconds(), 1) + juce::String::fromUTF8 ("  \xc2\xb7  ")
                + juce::String (khz, khz == std::floor (khz) ? 0 : 1) + " kHz";
-        g.setFont (theme::uiFont (12.5f));
+        g.setFont (theme::uiFont (13.5f));
         g.setColour (theme::textDim);
-        g.drawText (detail, detailRow.withHeight (16), juce::Justification::centredLeft, true);
+        g.drawText (detail, detailRow.withHeight (17), juce::Justification::centredLeft, true);
 
         // Loading/processing bars are drawn below; nothing more to do here.
         return;

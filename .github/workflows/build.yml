@@ -21,3 +21,5 @@ jobs:
         run: build/PointWaveTests_artefacts/Release/PointWaveTests.exe effects
       - name: Check multitrack mixer
         run: build/PointWaveTests_artefacts/Release/PointWaveTests.exe multitrack
+      - name: Check playback speed (time stretcher)
+        run: build/PointWaveTests_artefacts/Release/PointWaveTests.exe stretch

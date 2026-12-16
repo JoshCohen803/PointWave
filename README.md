@@ -51,7 +51,7 @@ These follow ocenaudio where it has an equivalent.
 | Loudness statistics | Ctrl+Shift+L |
 | Settings | Ctrl+, |
 
-Mouse: click in the waveform to place the cursor, drag to select (playback then plays just the selection), use the wheel to scroll, and hold Ctrl with the wheel to zoom. Click or drag in the overview strip to jump around.
+Mouse: click in the waveform to place the cursor, drag to select (playback then plays just the selection). The wheel zooms in and out around the mouse; Shift+wheel (or a sideways touchpad swipe) scrolls. Click or drag in the overview strip to jump around. In multitrack, the wheel over the track names scrolls the tracks up and down.
 
 ## Building
 

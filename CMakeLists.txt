@@ -52,6 +52,7 @@ target_sources(PointWave PRIVATE
     src/analysis/Loudness.cpp
     src/audio/AudioData.cpp
     src/audio/PlaybackEngine.cpp
+    src/audio/TimeStretcher.cpp
     src/ui/FileList.cpp
     src/ui/Icons.cpp
     src/ui/LevelMeter.cpp
@@ -116,7 +117,8 @@ endif()
 
 # --- Command-line checks -------------------------------------------------------
 juce_add_console_app(PointWaveTests PRODUCT_NAME "PointWaveTests")
-target_sources(PointWaveTests PRIVATE tests/AnalyzeTool.cpp tests/EffectsTest.cpp tests/MultitrackTest.cpp src/analysis/Loudness.cpp
+target_sources(PointWaveTests PRIVATE tests/AnalyzeTool.cpp tests/EffectsTest.cpp tests/MultitrackTest.cpp tests/StretchTest.cpp
+                                      src/audio/TimeStretcher.cpp src/analysis/Loudness.cpp
                                       src/audio/AudioData.cpp src/multitrack/Session.cpp
                                       src/multitrack/SessionFile.cpp src/audio/AudioWriter.cpp src/edit/EditOps.cpp
                                       src/effects/Effects.cpp src/effects/Dynamics.cpp)

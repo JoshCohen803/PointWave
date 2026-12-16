@@ -3,6 +3,7 @@
 #include "audio/AudioData.h"
 #include "analysis/Loudness.h"
 #include "multitrack/Session.h"
+#include "audio/TimeStretcher.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -56,6 +57,16 @@ public:
     double getDeviceSampleRate() const noexcept   { return deviceRate.load(); }
     int getDeviceBlockSize() const;
 
+    // Master volume (linear gain, smoothed on the audio thread). The level meters and loudness
+    // read the audio before it, so they always show the material's real level.
+    void setVolume (float gain) noexcept          { volume.store (juce::jlimit (0.0f, 2.0f, gain)); }
+    float getVolume() const noexcept              { return volume.load(); }
+
+    // Playback speed (0.5 to 3); pitch stays the same. Takes effect immediately, even while playing.
+    void setSpeed (double newSpeed) noexcept      { speed.store (juce::jlimit (minSpeed, maxSpeed, newSpeed)); }
+    double getSpeed() const noexcept              { return speed.load(); }
+    static constexpr double minSpeed = 0.5, maxSpeed = 3.0;
+
     // Highest peak and RMS (linear) per output channel since the last call.
     void getAndResetLevels (float peak[2], float rms[2]) noexcept;
 
@@ -106,6 +117,27 @@ private:
     juce::MidiBuffer insertMidi;
 
     double position = 0.0; // audio thread only
+
+    // Master volume and speed.
+    std::atomic<float> volume { 1.0f };
+    float appliedVolume = 1.0f;                          // audio thread only
+    std::atomic<double> speed { 1.0 };
+
+    // Readers the time stretcher pulls audio from (audio thread only).
+    struct SourceReader final : StretchReader
+    {
+        const AudioData* data = nullptr;
+        void read (double pos, double step, float* left, float* right, int n) noexcept override;
+    };
+    struct MixReader final : StretchReader
+    {
+        const MixSnapshot* mix = nullptr;
+        void read (double pos, double step, float* left, float* right, int n) noexcept override;
+    };
+    TimeStretcher stretcher;                             // audio thread only after construction
+    SourceReader sourceReader;
+    MixReader mixReader;
+    bool stretching = false;                             // audio thread only
     LoudnessMeter liveMeter; // audio thread only (prepared before the device starts)
     std::atomic<bool> resetLiveMeter { true };
     std::atomic<float> liveShortTerm { LoudnessMeter::silence }, liveMomentary { LoudnessMeter::silence };

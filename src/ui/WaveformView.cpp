@@ -1,4 +1,5 @@
 #include "ui/WaveformView.h"
+#include "ui/WheelZoom.h"
 #include "util/TimeFormat.h"
 
 namespace pointwave
@@ -253,7 +254,7 @@ void WaveformView::repaintPlayhead (juce::int64 sample)
         return;
 
     const auto x = juce::roundToInt (xForSample ((double) sample));
-    repaint (x - 2, wavesArea.getY(), 5, wavesArea.getHeight());
+    repaint (x - 9, wavesArea.getY(), 19, wavesArea.getHeight()); // line, glow and the head marker
 
     const auto ox = overviewArea.getX()
                   + juce::roundToInt ((double) sample / (double) doc->getNumSamples() * overviewArea.getWidth());
@@ -856,18 +857,22 @@ void WaveformView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseW
     if (doc == nullptr || ! doc->isReady())
         return;
 
-    if (e.mods.isCommandDown())
+    // The wheel zooms around the mouse when over the waveform (no Ctrl needed). Shift+wheel,
+    // a sideways wheel/touchpad swipe, or the wheel over the overview strip scrolls instead.
+    const bool horizontalGesture = std::abs (wheel.deltaX) > std::abs (wheel.deltaY);
+    const bool overWaves = ! overviewArea.contains (e.getPosition());
+
+    if (overWaves && ! e.mods.isShiftDown() && ! horizontalGesture)
     {
-        // Ctrl+wheel zooms around the mouse position.
         if (wheel.deltaY == 0.0f)
             return;
         const auto x = (float) juce::jlimit (wavesArea.getX(), wavesArea.getRight(), e.x);
         const auto anchor = doc->viewStart + (double) (x - (float) wavesArea.getX()) * doc->samplesPerPixel;
-        setZoom (doc->samplesPerPixel * (wheel.deltaY > 0.0f ? 0.8 : 1.25), anchor, x);
+        setZoom (doc->samplesPerPixel * zoomFactorForWheel (wheel.deltaY), anchor, x);
         return;
     }
 
-    const auto delta = std::abs (wheel.deltaX) > std::abs (wheel.deltaY) ? wheel.deltaX : wheel.deltaY;
+    const auto delta = horizontalGesture ? wheel.deltaX : wheel.deltaY;
     doc->viewStart -= (double) delta * visibleSamples() * 0.5;
     clampView();
     updateScrollBar();

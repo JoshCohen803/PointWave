@@ -194,18 +194,61 @@ void PlaybackEngine::audioDeviceIOCallbackWithContext (const float* const*, int,
         const auto ls = (double) loopStart.load();
         const auto le = (double) loopEnd.load();
         const auto endAt = juce::jlimit<juce::int64> (0, n, endPos.load() > 0 ? endPos.load() : n);
+        const double playSpeed = speed.load();
 
         bool finished = false;
         int i = 0;
-        int meterChannels = 2;
+        const int meterChannels = mixSrc == nullptr && src->numChannels == 1 ? 1 : 2;
 
-        if (mixSrc != nullptr)
+        float* mixL = mixScratch.getWritePointer (0);
+        float* mixR = mixScratch.getWritePointer (1);
+        const int capacity = mixScratch.getNumSamples();
+
+        // Copies a rendered stereo chunk to the device outputs (folded to mono if needed).
+        auto emit = [&] (int offset, int count) noexcept
         {
-            // Multitrack: mix in chunks that stop at the loop or end point.
-            float* mixL = mixScratch.getWritePointer (0);
-            float* mixR = mixScratch.getWritePointer (1);
-            const int capacity = mixScratch.getNumSamples();
+            if (numOutputChannels == 1 && outputChannelData[0] != nullptr)
+            {
+                juce::FloatVectorOperations::add (mixL, mixR, count);
+                juce::FloatVectorOperations::copyWithMultiply (outputChannelData[0] + offset, mixL, 0.5f, count);
+            }
+            else
+            {
+                if (numOutputChannels > 0 && outputChannelData[0] != nullptr)
+                    juce::FloatVectorOperations::copy (outputChannelData[0] + offset, mixL, count);
+                if (numOutputChannels > 1 && outputChannelData[1] != nullptr)
+                    juce::FloatVectorOperations::copy (outputChannelData[1] + offset, mixR, count);
+            }
+        };
 
+        if (playSpeed != 1.0)
+        {
+            // Faster or slower, same pitch.
+            if (! stretching || seek >= 0)
+            {
+                stretcher.reset (position);
+                stretching = true;
+            }
+
+            StretchReader* reader = &sourceReader;
+            if (mixSrc != nullptr) { mixReader.mix = mixSrc; reader = &mixReader; }
+            else                   { sourceReader.data = src; }
+
+            while (i < numSamples && ! finished)
+            {
+                const int count = juce::jmin (numSamples - i, capacity);
+                const int got = stretcher.process (*reader, ratio, playSpeed, looping, ls, le, (double) endAt,
+                                                   mixL, mixR, count, finished);
+                emit (i, got);
+                i += got;
+            }
+            position = stretcher.getPosition (ratio, playSpeed);
+        }
+        else if (mixSrc != nullptr)
+        {
+            stretching = false;
+
+            // Multitrack: mix in chunks that stop at the loop or end point.
             while (i < numSamples)
             {
                 if (looping && position >= le)
@@ -225,19 +268,7 @@ void PlaybackEngine::audioDeviceIOCallbackWithContext (const float* const*, int,
                 juce::FloatVectorOperations::clear (mixL, count);
                 juce::FloatVectorOperations::clear (mixR, count);
                 renderMix (*mixSrc, position, ratio, mixL, mixR, count);
-
-                if (numOutputChannels == 1 && outputChannelData[0] != nullptr)
-                {
-                    juce::FloatVectorOperations::add (mixL, mixR, count);
-                    juce::FloatVectorOperations::copyWithMultiply (outputChannelData[0] + i, mixL, 0.5f, count);
-                }
-                else
-                {
-                    if (numOutputChannels > 0 && outputChannelData[0] != nullptr)
-                        juce::FloatVectorOperations::copy (outputChannelData[0] + i, mixL, count);
-                    if (numOutputChannels > 1 && outputChannelData[1] != nullptr)
-                        juce::FloatVectorOperations::copy (outputChannelData[1] + i, mixR, count);
-                }
+                emit (i, count);
 
                 position += ratio * count;
                 i += count;
@@ -245,7 +276,8 @@ void PlaybackEngine::audioDeviceIOCallbackWithContext (const float* const*, int,
         }
         else
         {
-            meterChannels = src->numChannels == 1 ? 1 : 2;
+            stretching = false;
+
             const float* srcChannels[2] = { src->buffer.getReadPointer (0),
                                             src->buffer.getReadPointer (juce::jmin (1, src->numChannels - 1)) };
 
@@ -350,6 +382,56 @@ void PlaybackEngine::audioDeviceIOCallbackWithContext (const float* const*, int,
         storeMax (rmsLevel[ch], std::sqrt (sumSquares / (float) numSamples));
     }
 
+    // Master volume, after the meters (they show the material's real level). Ramped across
+    // the block so moving the slider never clicks.
+    const float targetVolume = volume.load();
+    if (targetVolume != 1.0f || appliedVolume != 1.0f)
+    {
+        const float step = (targetVolume - appliedVolume) / (float) juce::jmax (1, numSamples);
+        for (int ch = 0; ch < numOutputChannels; ++ch)
+        {
+            float* d = outputChannelData[ch];
+            if (d == nullptr)
+                continue;
+            if (step == 0.0f)
+                juce::FloatVectorOperations::multiply (d, targetVolume, numSamples);
+            else
+                for (int k = 0; k < numSamples; ++k)
+                    d[k] *= appliedVolume + step * (float) (k + 1);
+        }
+        appliedVolume = targetVolume;
+    }
+
     callbackCount.fetch_add (1);
+}
+
+void PlaybackEngine::SourceReader::read (double pos, double step, float* left, float* right, int n) noexcept
+{
+    if (data == nullptr)
+        return;
+
+    const auto len = data->numSamples;
+    const float* l = data->buffer.getReadPointer (0);
+    const float* r = data->buffer.getReadPointer (juce::jmin (1, data->numChannels - 1));
+    auto at = [len] (const float* d, juce::int64 i) noexcept { return d[juce::jlimit<juce::int64> (0, len - 1, i)]; };
+
+    for (int i = 0; i < n; ++i)
+    {
+        const double p = pos + step * i;
+        if (p < 0.0)
+            continue;          // before the start: silence (the caller cleared the buffers)
+        const auto idx = (juce::int64) p;
+        if (idx >= len)
+            break;             // past the end: silence
+        const auto t = (float) (p - (double) idx);
+        left[i]  = hermite (at (l, idx - 1), at (l, idx), at (l, idx + 1), at (l, idx + 2), t);
+        right[i] = hermite (at (r, idx - 1), at (r, idx), at (r, idx + 1), at (r, idx + 2), t);
+    }
+}
+
+void PlaybackEngine::MixReader::read (double pos, double step, float* left, float* right, int n) noexcept
+{
+    if (mix != nullptr)
+        renderMix (*mix, pos, step, left, right, n);
 }
 } // namespace pointwave

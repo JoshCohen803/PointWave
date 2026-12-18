@@ -7,12 +7,9 @@ A native Windows audio editor for radio production, modeled on **ocenaudio**. Bu
 - Windows only for now. Keep platform-specific code isolated so macOS is possible later.
 - Output is a normal desktop app (`PointWave.exe`), no web views.
 
-## Roadmap (do not skip ahead)
-1. **v1 – Playback** (current)
-2. v2 – Editing (cut/copy/paste/delete, fades, normalize, undo/redo, save/export)
-3. v3 – Built-in effects
-4. v4 – VST3 plugin hosting
-Later: multitrack mode, cart player (hotkey buttons for user-assigned files).
+## Roadmap
+The original v1–v4 plan (playback, editing, effects, VST3) and multitrack are done (6.3.0, Dec 2026).
+The plan to production (PointWave 7.0, target 9 Mar 2027) is in **docs/ROADMAP.md**: follow its phases in order and don't skip the hardening phase.
 
 ## v1 scope
 - Open **WAV and MP3** (File > Open, Ctrl+O, drag-and-drop). Multiple files stay open.

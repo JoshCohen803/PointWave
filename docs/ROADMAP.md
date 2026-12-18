@@ -50,7 +50,7 @@ Release: **6.4 (fades), 6.5 (markers), 6.6 (recording)**.
 |---|---|
 | Shortcuts panel | Settings > Shortcuts: every action in a filterable list (like Reaper's Actions), assign or clear any key, reset to defaults, export/import so every station PC can share one set. |
 | Render presets | Named presets ("FullShow", "Guests", "Spot :30") with format, bitrate, rate, loudness target (e.g. -16 LUFS), true-peak ceiling and folder. Each preset is an action you can put on a key (F3, F4...). |
-| Finish the new look | Effect dialogs, VST3 plug-in window, update bar and Settings tabs still use the old styling. Check light theme and 115/130% sizes everywhere. |
+| UI overhaul | Josh (18 Dec): "the UI still needs some MAJOR work". Start with his list of what feels wrong, then a full pass: layout, sizes, readability, what's always visible, how editing feels. Also the windows still in the old styling (effect dialogs, VST3 plug-in window, update bar, Settings tabs), the light theme and 115/130% sizes. May need more than this fortnight; if so it takes time from Phase 1, not from hardening. |
 | Cart player (decide) | Soundboard of hotkey buttons. Only if staff need it before rollout; otherwise it moves after 7.0. |
 
 Release: **6.7 (shortcuts and presets), 6.8 (polish)**.

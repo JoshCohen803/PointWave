@@ -15,6 +15,7 @@
 #include "update/UpdateManager.h"
 #include "ui/WaveformView.h"
 #include "ui/MultitrackView.h"
+#include "ui/Splitter.h"
 
 namespace pointwave
 {
@@ -234,6 +235,12 @@ private:
     int sessionVersion = 0, sessionSavedVersion = 0;
     LevelMeter meter;
     OutputPanel outputPanel;
+
+    // Panel sizes the user dragged (pixels; < 0: the default). Saved in the settings.
+    Splitter filesSplitter { true }, sideSplitter { true }, outputSplitter { false };
+    int filesWidth = -1, sideWidth = -1, outputHeight = -1;
+    int dragBase = 0;
+    void setupSplitters();
     StatusBar statusBar;
     juce::TooltipWindow tooltips { this, 600 };
 

@@ -263,8 +263,26 @@ public:
         {
             g.setFont (theme::uiFont (12.5f));
             g.setColour (isActive ? theme::textDim : theme::iconDisabled);
-            g.drawText (shortcutKeyText, r, juce::Justification::centredRight, true);
+            g.drawText (prettyShortcut (shortcutKeyText), r, juce::Justification::centredRight, true);
         }
+    }
+
+    // JUCE writes shortcuts as "ctrl + shift + N", "shortcut: 'S'", "F2, alt + return": tidy them
+    // to "Ctrl+Shift+N", "S", "F2".
+    static juce::String prettyShortcut (juce::String text)
+    {
+        text = text.upToFirstOccurrenceOf (",", false, false).trim(); // the first key is enough
+        if (text.startsWith ("shortcut:"))
+            text = text.fromFirstOccurrenceOf ("'", false, false).upToLastOccurrenceOf ("'", false, false);
+        juce::StringArray parts;
+        parts.addTokens (text, "+", "");
+        parts.trim();
+        parts.removeEmptyStrings();
+        if (text.endsWith ("+ +"))
+            parts.add ("+");
+        for (auto& p : parts)
+            p = p.length() > 1 ? p.substring (0, 1).toUpperCase() + p.substring (1) : p.toUpperCase();
+        return parts.joinIntoString ("+");
     }
 
     void drawPopupMenuSectionHeader (juce::Graphics& g, const juce::Rectangle<int>& area, const juce::String& name) override

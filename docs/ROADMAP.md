@@ -38,7 +38,7 @@ The holiday fortnight. Smaller releases, one feature at a time.
 
 | Feature | Notes |
 |---|---|
-| Multitrack clip fades and ramps | Fade-in/out handles on clip corners, crossfades where clips overlap, and volume points on clips (the envelope from 6.2, per clip) for ducking a bed under voice. |
+| Multitrack clip editing | **Done in 6.4 (21 Dec):** trim by dragging clip edges, fade handles with five curves, automatic crossfades where clips overlap, clip volume, mute and lock, split (S), trim to cursor ([ ]), Clip Properties (F2), clip copy/paste/duplicate, Insert file at cursor, times shown while dragging and hovering. Also New Project, Recent Projects, Ctrl+S saves the project, and resizable panels (Josh's requests that day). **Still to do:** volume points on clips (the envelope from 6.2, per clip) for ducking a bed under voice; resizable track heights. |
 | Markers | Add (M), name, jump between (shortcuts), list panel; saved alongside the file and in sessions; can split a long show at markers when rendering. |
 | Recording | Input device and channel choice in Settings, record button and R shortcut, live waveform and meters while recording, record into a new file or punch in over a selection. Written to disk as it records (a crash keeps the take). |
 

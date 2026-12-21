@@ -119,6 +119,7 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
     outputPanel.onSpeedChange = [this] (double x) { engine.setSpeed (x); };
     outputPanel.setVolumeDb (appProperties.getUserSettings()->getDoubleValue ("playbackVolumeDb", 0.0));
     setupMultitrack();
+    setupSplitters();
 
     addChildComponent (updateBar);
     updateBar.onDismiss = [this]
@@ -182,13 +183,18 @@ void MainComponent::resized()
 
     // Cards on the window background, with even gutters.
     r.reduce (10, 2);
-    fileList.setBounds (r.removeFromLeft (juce::jlimit (250, 340, getWidth() / 5)));
-    r.removeFromLeft (10);
-    auto side = r.removeFromRight (164);
-    outputPanel.setBounds (side.removeFromBottom (OutputPanel::preferredHeight));
-    side.removeFromBottom (10);
+    // Panel sizes can be dragged (the gutters are splitters); keep the workspace usable.
+    const int filesW = juce::jlimit (180, juce::jmax (180, r.getWidth() * 45 / 100), filesWidth > 0 ? filesWidth : juce::jlimit (250, 340, getWidth() / 5));
+    fileList.setBounds (r.removeFromLeft (filesW));
+    filesSplitter.setBounds (r.removeFromLeft (10));
+    const int sideW = juce::jlimit (130, juce::jmax (130, juce::jmin (420, r.getWidth() - 400)), sideWidth > 0 ? sideWidth : 164);
+    auto side = r.removeFromRight (sideW);
+    const int outputH = juce::jlimit (OutputPanel::preferredHeight, juce::jmax (OutputPanel::preferredHeight, side.getHeight() - 150),
+                                      outputHeight > 0 ? outputHeight : OutputPanel::preferredHeight);
+    outputPanel.setBounds (side.removeFromBottom (outputH));
+    outputSplitter.setBounds (side.removeFromBottom (10));
     meter.setBounds (side);
-    r.removeFromRight (10);
+    sideSplitter.setBounds (r.removeFromRight (10));
     waveform.setBounds (r);
     multitrackView.setBounds (r);
 }
@@ -1585,5 +1591,59 @@ void MainComponent::showAbout()
                                                                    + "\nAudio editor for radio production.")
                                                      .withButton ("OK", 1),
                                                  nullptr);
+}
+} // namespace pointwave
+
+namespace pointwave
+{
+void MainComponent::setupSplitters()
+{
+    auto* settings = appProperties.getUserSettings();
+    filesWidth = settings->getIntValue ("layoutFilesWidth", -1);
+    sideWidth = settings->getIntValue ("layoutSideWidth", -1);
+    outputHeight = settings->getIntValue ("layoutOutputHeight", -1);
+
+    // Each splitter drags one size: the Files list (from its left edge), the meter column and
+    // the output panel (from the window's right and bottom, so they grow toward the workspace).
+    struct Binding
+    {
+        Splitter& splitter;
+        int& size;
+        std::function<int()> current;
+        int direction;
+        const char* key;
+    };
+    const Binding bindings[] = {
+        { filesSplitter, filesWidth, [this] { return fileList.getWidth(); }, 1, "layoutFilesWidth" },
+        { sideSplitter, sideWidth, [this] { return meter.getWidth(); }, -1, "layoutSideWidth" },
+        { outputSplitter, outputHeight, [this] { return outputPanel.getHeight(); }, -1, "layoutOutputHeight" },
+    };
+
+    for (const auto& b : bindings)
+    {
+        auto* size = &b.size;
+        auto current = b.current;
+        const auto direction = b.direction;
+        const juce::String key (b.key);
+
+        b.splitter.onDragStart = [this, current] { dragBase = current(); };
+        b.splitter.onDrag = [this, size, direction] (int pixels)
+        {
+            *size = dragBase + direction * pixels;
+            resized();
+        };
+        b.splitter.onDragEnd = [this, size, current, key]
+        {
+            *size = current(); // what the limits allowed
+            appProperties.getUserSettings()->setValue (key, *size);
+        };
+        b.splitter.onReset = [this, size, key]
+        {
+            *size = -1;
+            appProperties.getUserSettings()->removeValue (key);
+            resized();
+        };
+        addAndMakeVisible (b.splitter);
+    }
 }
 } // namespace pointwave

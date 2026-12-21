@@ -1172,7 +1172,7 @@ void MultitrackView::paintClip (juce::Graphics& g, int trackIndex, const Track& 
         }
         shade.lineTo (xb, area.getY());
         shade.closeSubPath();
-        g.setColour (juce::Colours::black.withAlpha (0.28f * alpha));
+        g.setColour (juce::Colours::black.withAlpha (0.4f * alpha));
         g.fillPath (shade);
         g.setColour (juce::Colours::white.withAlpha (0.85f * alpha));
         g.strokePath (curve, juce::PathStrokeType (1.5f));

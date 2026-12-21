@@ -17,7 +17,15 @@ A Windows audio editor for radio production.
 - Save to WAV (16-bit, 24-bit or 32-bit float) or FLAC. Saving to MP3 is done with Render. Saving writes a temporary file first, so a failed save never damages the original. PointWave asks before closing a file with unsaved changes.
 - Render (File > Render, Ctrl+Alt+R, or the toolbar button): writes WAV (16/24/32-bit float), FLAC (16/24-bit) or MP3 (128-320 kbps, using the encoder built into Windows), at the source rate, 44.1 kHz or 48 kHz. In multitrack it renders the session exactly as you hear it (mute, solo, volume and pan), with no mixdown step; otherwise it renders the current file, including its volume envelope. The last format and folder are remembered.
 - VST3 plug-ins: Settings > Plug-ins (or Effects > VST3 Plug-ins > Find Plug-ins...) scans for installed VST3 effects. They then appear under Effects > VST3 Plug-ins, grouped by maker. Each one opens in its own window with Preview (live, through the plug-in), Apply and Cancel. Plug-in settings are remembered, and applying a plug-in can be undone like any other effect.
-- Multitrack (the Multitrack button, or Ctrl+3): drag files from Opened Files or Explorer onto the tracks, or use File > Send to Multitrack (Ctrl+Shift+M) to add the current file, or just its selection, as a new track. Drag clips to move them along a track or onto another one. They snap to other clips, to the cursor and to the start; hold Alt to move freely. Each track has mute, solo, volume and pan. Changes are heard straight away, even during playback. File > Export Mixdown (Ctrl+Shift+E) mixes the session into a new stereo file in Opened Files, ready to edit and save. Multitrack changes can be undone. File > Save Session keeps the session in a .pwsession file that refers to your audio files. Audio that exists only in PointWave (an unsaved edit, a mixdown) is saved into a "<session> Audio" folder beside it. Open it again with File > Open Session, File > Open, or by dropping it on the window.
+- Multitrack (the Multitrack button, or Ctrl+3): drag files from Opened Files or Explorer onto the tracks, or use File > Send to Multitrack (Ctrl+Shift+M) to add the current file, or just its selection, as a new track. Drag clips to move them along a track or onto another one. They snap to other clips, to the cursor and to the start; hold Alt to move freely. Each track has mute, solo, volume and pan. Changes are heard straight away, even during playback. File > Export Mixdown (Ctrl+Shift+E) mixes the session into a new stereo file in Opened Files, ready to edit and save. Multitrack changes can be undone. Projects: File > New Project (Ctrl+N) starts an empty one; in multitrack, Save (Ctrl+S) and Save As save the project as a .pwsession file that refers to your audio files. Audio that exists only in PointWave (an unsaved edit, a mixdown) is saved into a "<project> Audio" folder beside it. Open it again with File > Open Project, File > Recent Projects, File > Open, or by dropping it on the window.
+- Clip editing in multitrack, as in Reaper:
+  - Trim: drag a clip's left or right edge. Nothing is cut from the file, so a trimmed clip can be pulled back out again.
+  - Fades: drag the round handles at a clip's top corners. Five curves are available: linear, fast, slow, S-curve and equal power. Clips that overlap on a track crossfade automatically.
+  - Split at the cursor with S. Trim the selected clip's start or end to the cursor with [ and ].
+  - Clip Properties (F2, or double-click a clip): type the exact position, length, start in source, fade lengths and curves, and volume. Normalize, mute and lock are there too.
+  - Right-click a clip for all of these. Ctrl+C / Ctrl+X / Ctrl+V copy, cut and paste clips at the cursor, Ctrl+D duplicates, and Insert adds an audio file at the cursor.
+  - While you drag, the exact times show beside the mouse. While you hover, the time under the mouse shows on the ruler.
+- Resizable panels: drag the gaps between the Files list, the workspace, the meters and the Volume/Speed panel. Sizes are remembered; double-click a gap to reset it.
 - A modern dark interface (with a light theme), an interface size setting (100–150%) and a choice of audio output device (Settings).
 
 Not yet: recording and markers (in progress).
@@ -52,7 +60,17 @@ These follow ocenaudio where it has an equivalent.
 | Send to Multitrack | Ctrl+Shift+M |
 | Render to WAV/FLAC/MP3 | Ctrl+Alt+R |
 | Export Mixdown | Ctrl+Shift+E |
+| New project | Ctrl+N |
+| Save project (in multitrack) | Ctrl+S / Ctrl+Shift+S |
 | Delete the selected clip (multitrack) | Delete or Backspace |
+| Split clips at the cursor | S |
+| Trim clip start / end to the cursor | [ / ] |
+| Clip properties | F2 (or Alt+Enter, or double-click) |
+| Copy / cut / paste clip | Ctrl+C / Ctrl+X / Ctrl+V |
+| Duplicate clip | Ctrl+D |
+| Insert audio file at the cursor | Insert |
+| Mute / lock clip | Alt+M / Alt+L |
+| Normalize clip | Ctrl+Shift+N |
 | Loudness statistics | Ctrl+Shift+L |
 | Settings | Ctrl+, |
 

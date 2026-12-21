@@ -65,7 +65,7 @@ public:
             addAndMakeVisible (b);
 
         load();
-        setSize (620, 560);
+        setSize (620, 530);
     }
 
     static void show (Clip clip, const juce::String& trackName, juce::Component* parent, std::function<bool (const Clip&)> onApply)
@@ -97,8 +97,8 @@ public:
             g.setFont (theme::semiboldFont (15.0f));
             g.drawText (text, area, juce::Justification::centredLeft, true);
             g.setColour (theme::border);
-            g.fillRect (area.getX() + 2 + juce::GlyphArrangement::getStringWidthInt (theme::semiboldFont (15.0f), text) + 10,
-                        area.getCentreY(), area.getWidth() - 140, 1);
+            const int lineX = area.getX() + juce::GlyphArrangement::getStringWidthInt (theme::semiboldFont (15.0f), text) + 12;
+            g.fillRect (lineX, area.getCentreY(), area.getRight() - lineX, 1);
         }
 
         // Where the audio comes from.
@@ -188,6 +188,7 @@ private:
         fadeInShape.setSelectedItemIndex ((int) clip.fadeInShape, juce::dontSendNotification);
         fadeOutShape.setSelectedItemIndex ((int) clip.fadeOutShape, juce::dontSendNotification);
         volume.setValue (clip.gainDb, juce::dontSendNotification);
+        volume.updateText();
         mute.setToggleState (clip.mute, juce::dontSendNotification);
         lock.setToggleState (clip.locked, juce::dontSendNotification);
         shown = clip;

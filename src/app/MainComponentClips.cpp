@@ -222,6 +222,8 @@ void MainComponent::showClipMenu (MultitrackView::ClipRef ref, double seconds)
         menu.addCommandItem (&commands, CommandIDs::clipNormalize);
         menu.addItem (resetVolume, "Reset Volume to 0 dB", std::abs (clip.gainDb) > 0.0f);
         menu.addItem (removeFades, "Remove Fades", clip.fadeIn > 0.0 || clip.fadeOut > 0.0);
+        menu.addCommandItem (&commands, CommandIDs::viewEnvelope);
+        menu.addCommandItem (&commands, CommandIDs::clipClearEnvelope);
         menu.addSeparator();
         menu.addCommandItem (&commands, CommandIDs::editCut);
         menu.addCommandItem (&commands, CommandIDs::editCopy);
@@ -338,5 +340,80 @@ void MainComponent::addRecentSessionsMenu (juce::PopupMenu& menu)
         sub.addItem (recentSessionBase + i, recent.getFile (i).getFileNameWithoutExtension()
                                                 + "    " + recent.getFile (i).getParentDirectory().getFullPathName());
     menu.addSubMenu ("Recent Projects", sub, recent.getNumFiles() > 0);
+}
+} // namespace pointwave
+
+namespace pointwave
+{
+// Moving around: clip edges, small cursor steps, tracks, nudging, track height.
+void MainComponent::navigate (juce::CommandID command, bool bigStep)
+{
+    const auto now = multitrack && engine.isPlaying() ? (double) engine.getPosition() / sessionRate() : multitrackView.getCursor();
+
+    switch (command)
+    {
+        case CommandIDs::navNextEdge:
+            if (const auto t = multitrackView.nextEdge (now); t >= 0.0)
+                multitrackGoTo (t);
+            break;
+
+        case CommandIDs::navPreviousEdge:
+            // While playing, a little grace so repeated presses keep stepping back.
+            if (const auto t = multitrackView.previousEdge (now - (engine.isPlaying() ? 0.25 : 0.0)); t >= 0.0)
+                multitrackGoTo (t);
+            else
+                multitrackGoTo (0.0);
+            break;
+
+        case CommandIDs::navTrackUp:
+        case CommandIDs::navTrackDown:
+        {
+            const int step = command == CommandIDs::navTrackUp ? -1 : 1;
+            if (multitrack)
+                multitrackView.selectTrack (juce::jmax (0, multitrackView.getSelectedTrack()) + (multitrackView.getSelectedTrack() < 0 ? 0 : step));
+            else if (docs.size() > 1)
+                setActive ((active + step + (int) docs.size()) % (int) docs.size());
+            break;
+        }
+
+        case CommandIDs::navCursorLeft:
+        case CommandIDs::navCursorRight:
+        {
+            // 10 pixels at the current zoom (Shift: 100), so the step suits what's on screen.
+            const double pixels = (bigStep ? 100.0 : 10.0) * (command == CommandIDs::navCursorLeft ? -1.0 : 1.0);
+            if (multitrack)
+            {
+                multitrackGoTo (juce::jmax (0.0, now + pixels * multitrackView.getSecondsPerPixel()));
+            }
+            else if (auto* doc = activeDoc(); doc != nullptr && doc->isReady())
+            {
+                const auto from = engine.isPlaying() ? engine.getPosition() : doc->cursor;
+                goTo (from + (juce::int64) std::llround (pixels * doc->samplesPerPixel));
+            }
+            break;
+        }
+
+        case CommandIDs::clipNudgeLeft:
+        case CommandIDs::clipNudgeRight:
+        {
+            auto* clip = selectedClip();
+            if (clip == nullptr || clip->locked)
+                break;
+            const double amount = (bigStep ? 0.1 : 0.01) * (command == CommandIDs::clipNudgeLeft ? -1.0 : 1.0);
+            editSelectedClip ("Nudge Clip", [amount] (Clip& c) { c.start = juce::jmax (0.0, c.start + amount); });
+            break;
+        }
+
+        case CommandIDs::viewTallerTracks:  multitrackView.setTrackHeight (multitrackView.getTrackHeight() + 16); break;
+        case CommandIDs::viewShorterTracks: multitrackView.setTrackHeight (multitrackView.getTrackHeight() - 16); break;
+
+        case CommandIDs::clipClearEnvelope:
+            editSelectedClip ("Clear Volume Points", [] (Clip& c) { c.envelope.points.clear(); });
+            break;
+
+        default:
+            break;
+    }
+    commands.commandStatusChanged();
 }
 } // namespace pointwave

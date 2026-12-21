@@ -236,6 +236,8 @@ std::shared_ptr<const MixSnapshot> makeMixSnapshot (const Session& session)
             s.fadeOut = juce::jmin (clip.fadeOut, clip.length()) * mix->sampleRate;
             s.fadeInShape = clip.fadeInShape;
             s.fadeOutShape = clip.fadeOutShape;
+            if (! clip.envelope.isEmpty())
+                s.envelope = std::make_shared<const Envelope> (clip.envelope);
             const float gain = trackGain * clip.gain();
 
             if (clip.data->numChannels == 1)
@@ -283,6 +285,8 @@ void renderMix (const MixSnapshot& mix, double position, double advance, float* 
         const int last  = juce::jlimit (0, n, (int) std::ceil ((s.start + s.length - position) / advance));
 
         const bool fades = s.fadeIn > 0.0 || s.fadeOut > 0.0;
+        const Envelope* envelope = s.envelope.get();
+        size_t hint = 0;
 
         for (int i = first; i < last; ++i)
         {
@@ -304,6 +308,8 @@ void renderMix (const MixSnapshot& mix, double position, double advance, float* 
                 if (toEnd < s.fadeOut)
                     g *= fadeGain (s.fadeOutShape, (float) (toEnd / s.fadeOut));
             }
+            if (envelope != nullptr)
+                g *= envelope->gainAt (srcPos, hint);
 
             left[i]  += g * s.gainL * hermite (at (l, idx - 1), at (l, idx), at (l, idx + 1), at (l, idx + 2), t);
             right[i] += g * s.gainR * hermite (at (r, idx - 1), at (r, idx), at (r, idx + 1), at (r, idx + 2), t);

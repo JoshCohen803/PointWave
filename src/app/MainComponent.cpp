@@ -204,7 +204,7 @@ void MainComponent::updateViewButtons()
     toolbar.waveformMode.setToggleState (! multitrack && ! waveform.isSpectrogram(), juce::dontSendNotification);
     toolbar.spectrogramMode.setToggleState (! multitrack && waveform.isSpectrogram(), juce::dontSendNotification);
     toolbar.multitrackMode.setToggleState (multitrack, juce::dontSendNotification);
-    toolbar.envelope.setToggleState (! multitrack && waveform.isEnvelopeMode(), juce::dontSendNotification);
+    toolbar.envelope.setToggleState (multitrack ? multitrackView.isEnvelopeMode() : waveform.isEnvelopeMode(), juce::dontSendNotification);
 
     // Toolbar buttons follow their commands' enabled state.
     auto commandEnabled = [this] (juce::CommandID id)
@@ -963,7 +963,8 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
                 juce::PopupMenu clipMenu;
                 for (auto id : { CommandIDs::clipProperties, CommandIDs::clipSplit, CommandIDs::clipTrimStartToCursor,
                                  CommandIDs::clipTrimEndToCursor, CommandIDs::clipDuplicate, CommandIDs::clipMute,
-                                 CommandIDs::clipLock, CommandIDs::clipNormalize })
+                                 CommandIDs::clipLock, CommandIDs::clipNormalize, CommandIDs::clipNudgeLeft,
+                                 CommandIDs::clipNudgeRight, CommandIDs::clipClearEnvelope })
                     clipMenu.addCommandItem (&commands, id);
                 menu.addSubMenu ("Clip", clipMenu, multitrack);
             }
@@ -982,6 +983,8 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             menu.addCommandItem (&commands, CommandIDs::viewZoomOut);
             menu.addCommandItem (&commands, CommandIDs::viewZoomFit);
             menu.addCommandItem (&commands, CommandIDs::viewZoomSelection);
+            menu.addCommandItem (&commands, CommandIDs::viewTallerTracks);
+            menu.addCommandItem (&commands, CommandIDs::viewShorterTracks);
             menu.addSeparator();
             menu.addCommandItem (&commands, CommandIDs::viewWaveform);
             menu.addCommandItem (&commands, CommandIDs::viewSpectrogram);
@@ -1000,6 +1003,12 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             menu.addCommandItem (&commands, CommandIDs::transportFastForward);
             menu.addCommandItem (&commands, CommandIDs::transportGoToStart);
             menu.addCommandItem (&commands, CommandIDs::transportGoToEnd);
+            menu.addCommandItem (&commands, CommandIDs::navPreviousEdge);
+            menu.addCommandItem (&commands, CommandIDs::navNextEdge);
+            menu.addCommandItem (&commands, CommandIDs::navCursorLeft);
+            menu.addCommandItem (&commands, CommandIDs::navCursorRight);
+            menu.addCommandItem (&commands, CommandIDs::navTrackUp);
+            menu.addCommandItem (&commands, CommandIDs::navTrackDown);
             menu.addSeparator();
             menu.addCommandItem (&commands, CommandIDs::transportLoop);
             break;
@@ -1062,6 +1071,9 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                   CommandIDs::clipSplit, CommandIDs::clipTrimStartToCursor, CommandIDs::clipTrimEndToCursor, CommandIDs::clipProperties,
                   CommandIDs::clipMute, CommandIDs::clipLock, CommandIDs::clipNormalize, CommandIDs::clipDuplicate, CommandIDs::clipInsertFile,
                   CommandIDs::fileNewSession,
+                  CommandIDs::navNextEdge, CommandIDs::navPreviousEdge, CommandIDs::navTrackUp, CommandIDs::navTrackDown,
+                  CommandIDs::navCursorLeft, CommandIDs::navCursorRight, CommandIDs::clipNudgeLeft, CommandIDs::clipNudgeRight,
+                  CommandIDs::viewTallerTracks, CommandIDs::viewShorterTracks, CommandIDs::clipClearEnvelope,
                   CommandIDs::analyzeLoudness, CommandIDs::helpCheckForUpdates, CommandIDs::helpAbout });
 
     for (size_t i = 0; i < builtInEffects().size(); ++i)
@@ -1168,10 +1180,12 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             break;
 
         case CommandIDs::viewEnvelope:
-            info.setInfo ("Volume Envelope", "Show and edit the volume envelope: click the line to add points, drag them to ramp the level", "View", 0);
+            info.setInfo (multitrack ? "Clip Volume Points" : "Volume Envelope",
+                          multitrack ? "Edit volume points on clips: click a clip to add a point, drag points to ramp the level"
+                                     : "Show and edit the volume envelope: click the line to add points, drag them to ramp the level", "View", 0);
             info.addDefaultKeypress ('e', 0);
-            info.setActive (! multitrack && activeDoc() != nullptr && activeDoc()->isReady());
-            info.setTicked (! multitrack && waveform.isEnvelopeMode());
+            info.setActive (multitrack || (activeDoc() != nullptr && activeDoc()->isReady()));
+            info.setTicked (multitrack ? multitrackView.isEnvelopeMode() : waveform.isEnvelopeMode());
             break;
 
         case CommandIDs::editApplyEnvelope:
@@ -1228,9 +1242,9 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             break;
 
         case CommandIDs::viewZoomSelection:
-            info.setInfo ("Zoom to Selection", "Fit the selection to the window", "View", 0);
+            info.setInfo ("Zoom to Selection", "Fit the selection (or the selected clip) to the window", "View", 0);
             info.addDefaultKeypress ('/', ctrl);
-            info.setActive (ready && activeDoc()->hasSelection());
+            info.setActive (multitrack ? multitrackView.hasSelectedClip() : (ready && activeDoc()->hasSelection()));
             break;
 
         case CommandIDs::viewPageBack:
@@ -1428,6 +1442,78 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.addDefaultKeypress ('n', ctrl);
             break;
 
+        case CommandIDs::navNextEdge:
+            info.setInfo ("Go to Next Clip Edge", "Move the cursor to the next clip start or end", "Controls", 0);
+            info.addDefaultKeypress (juce::KeyPress::tabKey, 0);
+            info.setActive (multitrack && session.hasClips());
+            break;
+
+        case CommandIDs::navPreviousEdge:
+            info.setInfo ("Go to Previous Clip Edge", "Move the cursor to the previous clip start or end", "Controls", 0);
+            info.addDefaultKeypress (juce::KeyPress::tabKey, juce::ModifierKeys::shiftModifier);
+            info.setActive (multitrack && session.hasClips());
+            break;
+
+        case CommandIDs::navTrackUp:
+            info.setInfo (multitrack ? "Select Track Above" : "Previous File",
+                          multitrack ? "Select the track above (and its clip at the cursor)" : "Switch to the previous open file", "Controls", 0);
+            info.addDefaultKeypress (juce::KeyPress::upKey, 0);
+            info.setActive (multitrack ? ! session.tracks.empty() : docs.size() > 1);
+            break;
+
+        case CommandIDs::navTrackDown:
+            info.setInfo (multitrack ? "Select Track Below" : "Next File",
+                          multitrack ? "Select the track below (and its clip at the cursor)" : "Switch to the next open file", "Controls", 0);
+            info.addDefaultKeypress (juce::KeyPress::downKey, 0);
+            info.setActive (multitrack ? ! session.tracks.empty() : docs.size() > 1);
+            break;
+
+        case CommandIDs::navCursorLeft:
+            info.setInfo ("Cursor Left", "Move the cursor left a little (Shift: further)", "Controls", 0);
+            info.addDefaultKeypress (juce::KeyPress::leftKey, 0);
+            info.addDefaultKeypress (juce::KeyPress::leftKey, juce::ModifierKeys::shiftModifier);
+            info.setActive (transport);
+            break;
+
+        case CommandIDs::navCursorRight:
+            info.setInfo ("Cursor Right", "Move the cursor right a little (Shift: further)", "Controls", 0);
+            info.addDefaultKeypress (juce::KeyPress::rightKey, 0);
+            info.addDefaultKeypress (juce::KeyPress::rightKey, juce::ModifierKeys::shiftModifier);
+            info.setActive (transport);
+            break;
+
+        case CommandIDs::clipNudgeLeft:
+            info.setInfo ("Nudge Clip Left", "Move the selected clip 10 ms earlier (Shift: 100 ms)", "Clip", 0);
+            info.addDefaultKeypress (juce::KeyPress::leftKey, juce::ModifierKeys::altModifier);
+            info.addDefaultKeypress (juce::KeyPress::leftKey, juce::ModifierKeys::altModifier | juce::ModifierKeys::shiftModifier);
+            info.setActive (multitrack && multitrackView.hasSelectedClip());
+            break;
+
+        case CommandIDs::clipNudgeRight:
+            info.setInfo ("Nudge Clip Right", "Move the selected clip 10 ms later (Shift: 100 ms)", "Clip", 0);
+            info.addDefaultKeypress (juce::KeyPress::rightKey, juce::ModifierKeys::altModifier);
+            info.addDefaultKeypress (juce::KeyPress::rightKey, juce::ModifierKeys::altModifier | juce::ModifierKeys::shiftModifier);
+            info.setActive (multitrack && multitrackView.hasSelectedClip());
+            break;
+
+        case CommandIDs::viewTallerTracks:
+            info.setInfo ("Taller Tracks", "Make the multitrack tracks taller (or Alt+wheel)", "View", 0);
+            info.addDefaultKeypress (juce::KeyPress::upKey, ctrl);
+            info.setActive (multitrack && multitrackView.getTrackHeight() < MultitrackView::maxTrackHeight);
+            break;
+
+        case CommandIDs::viewShorterTracks:
+            info.setInfo ("Shorter Tracks", "Make the multitrack tracks shorter (or Alt+wheel)", "View", 0);
+            info.addDefaultKeypress (juce::KeyPress::downKey, ctrl);
+            info.setActive (multitrack && multitrackView.getTrackHeight() > MultitrackView::minTrackHeight);
+            break;
+
+        case CommandIDs::clipClearEnvelope:
+            info.setInfo ("Clear Volume Points", "Remove the selected clip's volume points", "Clip", 0);
+            info.setActive (multitrack && multitrackView.hasSelectedClip()
+                            && ! session.tracks[(size_t) multitrackView.getSelectedClip().track].clips[(size_t) multitrackView.getSelectedClip().clip].envelope.isEmpty());
+            break;
+
         case CommandIDs::helpCheckForUpdates:
             info.setInfo ("Check for Updates...", "Check GitHub for a newer version", "Help", 0);
             break;
@@ -1471,6 +1557,19 @@ bool MainComponent::perform (const InvocationInfo& invocation)
         case CommandIDs::clipDuplicate:         duplicateSelectedClip(); return true;
         case CommandIDs::clipInsertFile:        insertFileAtCursor(); return true;
         case CommandIDs::fileNewSession:        newSession(); return true;
+        case CommandIDs::navNextEdge:
+        case CommandIDs::navPreviousEdge:
+        case CommandIDs::navTrackUp:
+        case CommandIDs::navTrackDown:
+        case CommandIDs::navCursorLeft:
+        case CommandIDs::navCursorRight:
+        case CommandIDs::clipNudgeLeft:
+        case CommandIDs::clipNudgeRight:
+        case CommandIDs::viewTallerTracks:
+        case CommandIDs::viewShorterTracks:
+        case CommandIDs::clipClearEnvelope:
+            navigate (invocation.commandID, invocation.keyPress.getModifiers().isShiftDown());
+            return true;
         case CommandIDs::clipMute:
             if (auto* c = selectedClip())
                 editSelectedClip (c->mute ? "Unmute Clip" : "Mute Clip", [] (Clip& clip) { clip.mute = ! clip.mute; });
@@ -1490,7 +1589,12 @@ bool MainComponent::perform (const InvocationInfo& invocation)
         case CommandIDs::editTrim:              trimToSelection(); return true;
         case CommandIDs::viewEnvelope:
             if (multitrack)
-                setMultitrackMode (false);
+            {
+                multitrackView.setEnvelopeMode (! multitrackView.isEnvelopeMode());
+                updateViewButtons();
+                commands.commandStatusChanged();
+                return true;
+            }
             waveform.setEnvelopeMode (! waveform.isEnvelopeMode());
             updateViewButtons();
             commands.commandStatusChanged();
@@ -1510,7 +1614,17 @@ bool MainComponent::perform (const InvocationInfo& invocation)
                 commands.invokeDirectly (CommandIDs::viewSpectrogram, false);
             return true;
 
-        case CommandIDs::viewZoomSelection:     waveform.zoomToSelection(); return true;
+        case CommandIDs::viewZoomSelection:
+            if (multitrack)
+            {
+                if (auto* c = selectedClip())
+                    multitrackView.zoomToRange (c->start, c->end());
+            }
+            else
+            {
+                waveform.zoomToSelection();
+            }
+            return true;
         case CommandIDs::viewPageBack:          if (multitrack) multitrackView.scrollByPages (-1.0); else waveform.scrollByPages (-1.0); return true;
         case CommandIDs::viewPageForward:       if (multitrack) multitrackView.scrollByPages (1.0); else waveform.scrollByPages (1.0); return true;
         case CommandIDs::viewMultitrack:        setMultitrackMode (! multitrack); return true;

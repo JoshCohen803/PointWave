@@ -33,7 +33,25 @@ public:
     void zoomIn();
     void zoomOut();
     void zoomToFit();
+    void zoomToRange (double start, double end);
     void scrollByPages (double pages);
+
+    // Track height (all tracks), in pixels; Alt+wheel or Ctrl+Up/Down.
+    void setTrackHeight (int pixels);
+    int getTrackHeight() const noexcept { return trackHeight; }
+    static constexpr int minTrackHeight = 64, maxTrackHeight = 320, defaultTrackHeight = 104;
+    std::function<void (int pixels)> onTrackHeightChanged;
+
+    // Clip volume points: when on, clicking a clip's body adds a point and points can be dragged.
+    void setEnvelopeMode (bool on);
+    bool isEnvelopeMode() const noexcept { return envelopeMode; }
+
+    // Navigation: clip edges (starts and ends of every clip) around a time.
+    double nextEdge (double after) const;      // < 0 if there is none
+    double previousEdge (double before) const; // < 0 if there is none
+    double visibleSeconds() const noexcept { return secondsPerPixel * lanesArea.getWidth(); }
+    double getSecondsPerPixel() const noexcept { return secondsPerPixel; }
+    void selectTrack (int index); // and the clip on it under the cursor, if any
 
     struct ClipRef
     {
@@ -80,7 +98,7 @@ public:
     void fileDragExit (const juce::StringArray&) override;
     void filesDropped (const juce::StringArray& files, int x, int y) override;
 
-    static constexpr int headerWidth = 264, trackHeight = 104, addRowHeight = 44;
+    static constexpr int headerWidth = 264, addRowHeight = 44;
 
 private:
     class TrackHeader;
@@ -103,12 +121,16 @@ private:
     double snap (double start, double length, ClipRef moving) const;
     double snapPoint (double seconds, ClipRef moving) const;
 
-    enum class DragMode { none, move, trimStart, trimEnd, fadeIn, fadeOut };
+    enum class DragMode { none, move, trimStart, trimEnd, fadeIn, fadeOut, envelopePoint, pan, scrub };
     struct Hit
     {
         ClipRef ref;
         DragMode mode = DragMode::none;
+        int point = -1; // envelope point index (envelopePoint)
     };
+    juce::Rectangle<float> envelopeArea (juce::Rectangle<float> box) const; // where a clip's volume line is drawn
+    int envelopePointAt (const Clip&, juce::Rectangle<float> box, juce::Point<float>) const;
+    void dragEnvelopePoint (const juce::MouseEvent&);
     Hit hitTest (juce::Point<int>) const;
     juce::Rectangle<float> clipBox (const Clip&, juce::Rectangle<int> lane) const;
     void setDragInfo (const juce::String& text, juce::Point<int> at);
@@ -134,6 +156,13 @@ private:
     double secondsPerPixel = 0.05;
     bool fit = true;
     int scrollY = 0;               // pixels the tracks are scrolled up by
+    int trackHeight = defaultTrackHeight;
+    bool envelopeMode = false;
+
+    // Envelope point dragging and panning
+    int dragPoint = -1;
+    double panStartView = 0.0;
+    int panStartScroll = 0;
 
     double cursor = 0.0, playhead = -1.0;
     ClipRef selected;

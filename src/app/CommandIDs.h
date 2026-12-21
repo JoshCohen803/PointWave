@@ -71,6 +71,19 @@ enum CommandIDs : int
     clipDuplicate,
     clipInsertFile,
     fileNewSession,
+
+    // Moving around and clip volume points (6.5)
+    navNextEdge,
+    navPreviousEdge,
+    navTrackUp,
+    navTrackDown,
+    navCursorLeft,
+    navCursorRight,
+    clipNudgeLeft,
+    clipNudgeRight,
+    viewTallerTracks,
+    viewShorterTracks,
+    clipClearEnvelope,
 };
 
 // Effects > (built-in effect N) is effectBase + N (index into builtInEffects()).

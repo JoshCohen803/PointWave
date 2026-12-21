@@ -87,6 +87,12 @@ juce::String saveSessionFile (Session& session, const juce::File& target)
             c->setAttribute ("gainDb", clip.gainDb);
             c->setAttribute ("mute", clip.mute);
             c->setAttribute ("locked", clip.locked);
+            for (const auto& p : clip.envelope.points)
+            {
+                auto* point = c->createNewChildElement ("Point");
+                point->setAttribute ("sample", juce::String (p.sample));
+                point->setAttribute ("gain", (double) p.gain);
+            }
         }
     }
 
@@ -190,6 +196,8 @@ LoadedSession loadSessionFile (const juce::File& file, const std::function<bool(
             clip.gainDb = (float) juce::jlimit ((double) Clip::minGainDb, (double) Clip::maxGainDb, c->getDoubleAttribute ("gainDb", 0.0));
             clip.mute = c->getBoolAttribute ("mute", false);
             clip.locked = c->getBoolAttribute ("locked", false);
+            for (auto* p : c->getChildWithTagNameIterator ("Point"))
+                clip.envelope.add (offset + p->getStringAttribute ("sample").getLargeIntValue(), (float) p->getDoubleAttribute ("gain", 1.0));
             track.clips.push_back (std::move (clip));
         }
 

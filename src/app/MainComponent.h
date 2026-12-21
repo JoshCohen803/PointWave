@@ -177,6 +177,7 @@ private:
     void addRecentSession (const juce::File& file);
     void addRecentSessionsMenu (juce::PopupMenu& menu);
     std::optional<Clip> clipClipboard;
+    void navigate (juce::CommandID command, bool bigStep);
 
     void save (std::shared_ptr<AudioDocument> doc, std::function<void (bool)> onDone = {});
     void saveAs (std::shared_ptr<AudioDocument> doc, std::function<void (bool)> onDone = {});

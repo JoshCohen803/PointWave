@@ -68,6 +68,12 @@ void MainComponent::setupMultitrack()
     multitrackView.canOpenFiles = [this] (const juce::StringArray& files) { return isInterestedInFileDrag (files); };
     multitrackView.onContextMenu = [this] (MultitrackView::ClipRef clip, double seconds) { showClipMenu (clip, seconds); };
     multitrackView.onClipDoubleClicked = [this] (MultitrackView::ClipRef) { showClipProperties(); };
+    multitrackView.setTrackHeight (appProperties.getUserSettings()->getIntValue ("trackHeight", MultitrackView::defaultTrackHeight));
+    multitrackView.onTrackHeightChanged = [this] (int h)
+    {
+        appProperties.getUserSettings()->setValue ("trackHeight", h);
+        commands.commandStatusChanged();
+    };
 
 }
 

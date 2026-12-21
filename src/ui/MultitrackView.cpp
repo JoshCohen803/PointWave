@@ -143,6 +143,8 @@ public:
         g.setColour (theme::trackColour (index));
         g.fillRoundedRectangle (juce::Rectangle<float> (0.0f, 8.0f, 4.0f, (float) getHeight() - 17.0f), 2.0f);
 
+        if (compact())
+            return;
         g.setColour (theme::textDim);
         g.setFont (theme::uiFont (12.0f));
         auto r = getLocalBounds().reduced (12, 8).withTrimmedLeft (2);
@@ -165,6 +167,15 @@ public:
         mute.setBounds (row.removeFromLeft (28).reduced (0, 2));
         row.removeFromLeft (4);
         solo.setBounds (row.removeFromLeft (28).reduced (0, 2));
+
+        // Short tracks: mute, solo and volume on one row, no pan.
+        pan.setVisible (! compact());
+        if (compact())
+        {
+            row.removeFromLeft (10);
+            volume.setBounds (row);
+            return;
+        }
         row.removeFromLeft (10 + 50);
         pan.setBounds (row);
 
@@ -183,6 +194,8 @@ public:
     }
 
     void lookAndFeelChanged() override { refresh(); } // theme switch
+
+    bool compact() const { return getHeight() < 96; }
 
     int index;
 
@@ -452,6 +465,92 @@ void MultitrackView::zoomToFit()
     repaint();
 }
 
+void MultitrackView::zoomToRange (double start, double end)
+{
+    if (end <= start)
+        return;
+    const auto span = end - start;
+    fit = false;
+    secondsPerPixel = span * 1.1 / juce::jmax (1, lanesArea.getWidth());
+    viewStart = start - span * 0.05;
+    clampView();
+    updateScrollBars();
+    repaint();
+}
+
+void MultitrackView::setTrackHeight (int pixels)
+{
+    pixels = juce::jlimit (minTrackHeight, maxTrackHeight, pixels);
+    if (pixels == trackHeight)
+        return;
+
+    // Keep the selected (or top) track in the same place on screen.
+    const int anchor = juce::jmax (0, selectedTrack);
+    const int anchorY = anchor * trackHeight - scrollY;
+    trackHeight = pixels;
+    scrollY = anchor * trackHeight - anchorY;
+    clampView();
+    layoutHeaders();
+    updateScrollBars();
+    repaint();
+    if (onTrackHeightChanged)
+        onTrackHeightChanged (trackHeight);
+}
+
+void MultitrackView::setEnvelopeMode (bool on)
+{
+    envelopeMode = on;
+    hover = {};
+    repaint();
+}
+
+double MultitrackView::nextEdge (double after) const
+{
+    double best = -1.0;
+    for (const auto& t : session.tracks)
+        for (const auto& c : t.clips)
+            for (auto edge : { c.start, c.end() })
+                if (edge > after + 1.0e-6 && (best < 0.0 || edge < best))
+                    best = edge;
+    return best;
+}
+
+double MultitrackView::previousEdge (double before) const
+{
+    double best = -1.0;
+    for (const auto& t : session.tracks)
+        for (const auto& c : t.clips)
+            for (auto edge : { c.start, c.end() })
+                if (edge < before - 1.0e-6 && edge > best)
+                    best = edge;
+    return best;
+}
+
+void MultitrackView::selectTrack (int index)
+{
+    if (session.tracks.empty())
+        return;
+    index = juce::jlimit (0, (int) session.tracks.size() - 1, index);
+    selectedTrack = index;
+
+    // Scroll it into view.
+    if (index * trackHeight < scrollY)
+        scrollY = index * trackHeight;
+    else if ((index + 1) * trackHeight > scrollY + lanesArea.getHeight())
+        scrollY = (index + 1) * trackHeight - lanesArea.getHeight();
+    clampView();
+    layoutHeaders();
+    updateScrollBars();
+
+    // Select the clip under the cursor on that track, if there is one.
+    const auto& clips = session.tracks[(size_t) index].clips;
+    ClipRef ref;
+    for (int c = 0; c < (int) clips.size(); ++c)
+        if (cursor >= clips[(size_t) c].start && cursor < clips[(size_t) c].end())
+            ref = { index, c };
+    selectClip (ref);
+}
+
 void MultitrackView::scrollByPages (double pages)
 {
     viewStart += pages * secondsPerPixel * lanesArea.getWidth();
@@ -618,10 +717,62 @@ MultitrackView::Hit MultitrackView::hitTest (juce::Point<int> p) const
             if (std::abs (pos.x - box.getRight()) <= 6.0f)
                 return { ref, DragMode::trimEnd };
         }
+        // Volume points mode: the body adds and drags points; the title strip still moves the clip.
+        if (envelopeMode && ! inTitle && box.contains (pos))
+            return { ref, DragMode::envelopePoint, envelopePointAt (clip, box, pos) };
         if (box.contains (pos))
             return { ref, DragMode::move };
     }
     return {};
+}
+
+juce::Rectangle<float> MultitrackView::envelopeArea (juce::Rectangle<float> box) const
+{
+    return box.withTrimmedTop (titleHeight + 4.0f).withTrimmedBottom (4.0f);
+}
+
+int MultitrackView::envelopePointAt (const Clip& clip, juce::Rectangle<float> box, juce::Point<float> pos) const
+{
+    const auto area = envelopeArea (box);
+    for (int i = 0; i < (int) clip.envelope.points.size(); ++i)
+    {
+        const auto& p = clip.envelope.points[(size_t) i];
+        const auto x = xForSeconds (clip.start + (double) (p.sample - clip.sourceStart) / clip.rate());
+        const auto y = area.getBottom() - p.gain * area.getHeight();
+        if (pos.getDistanceFrom ({ x, y }) <= 7.0f)
+            return i;
+    }
+    return -1;
+}
+
+void MultitrackView::dragEnvelopePoint (const juce::MouseEvent& e)
+{
+    auto& clip = session.tracks[(size_t) selected.track].clips[(size_t) selected.clip];
+    auto& points = clip.envelope.points;
+    if (! juce::isPositiveAndBelow (dragPoint, (int) points.size()))
+        return;
+
+    const auto area = envelopeArea (clipBox (clip, laneBounds (selected.track)));
+    auto& p = points[(size_t) dragPoint];
+
+    if (! e.mods.isShiftDown()) // Shift: level only
+    {
+        auto sample = clip.sourceStart + (juce::int64) std::llround ((secondsForX ((float) e.x) - clip.start) * clip.rate());
+        auto lo = clip.sourceStart, hi = clip.sourceStart + clip.playSamples();
+        if (dragPoint > 0)
+            lo = juce::jmax (lo, points[(size_t) dragPoint - 1].sample + 1);
+        if (dragPoint + 1 < (int) points.size())
+            hi = juce::jmin (hi, points[(size_t) dragPoint + 1].sample - 1);
+        p.sample = juce::jlimit (lo, juce::jmax (lo, hi), sample);
+    }
+
+    auto gain = juce::jlimit (0.0f, Envelope::maxGain, (area.getBottom() - (float) e.y) / area.getHeight());
+    if (gain > 0.97f) gain = 1.0f;  // snap to 0 dB
+    if (gain < 0.02f) gain = 0.0f;  // and to silence
+    p.gain = gain;
+
+    const auto db = gain <= 0.0f ? juce::String ("-inf dB") : juce::String (juce::Decibels::gainToDecibels (gain), 1) + " dB";
+    setDragInfo (db + "   at " + formatTimeShort (clip.start + (double) (p.sample - clip.sourceStart) / clip.rate(), 3), e.getPosition());
 }
 
 void MultitrackView::setDragInfo (const juce::String& text, juce::Point<int> at)
@@ -637,9 +788,22 @@ void MultitrackView::mouseDown (const juce::MouseEvent& e)
 {
     dragMode = DragMode::none;
     dragStarted = false;
+    dragPoint = -1;
+
+    // Middle button: drag the view around (time and tracks).
+    if (e.mods.isMiddleButtonDown())
+    {
+        dragMode = DragMode::pan;
+        panStartView = viewStart;
+        panStartScroll = scrollY;
+        setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+        return;
+    }
 
     if (rulerArea.contains (e.getPosition()))
     {
+        // Click or drag along the ruler to place the cursor.
+        dragMode = DragMode::scrub;
         setCursor (secondsForX ((float) e.x));
         if (onCursorSet)
             onCursorSet (cursor);
@@ -648,6 +812,22 @@ void MultitrackView::mouseDown (const juce::MouseEvent& e)
 
     if (! lanesArea.contains (e.getPosition()))
         return;
+
+    if (e.mods.isPopupMenu() && envelopeMode)
+    {
+        // Right-click a volume point to remove it.
+        const auto hit = hitTest (e.getPosition());
+        if (hit.mode == DragMode::envelopePoint && hit.point >= 0)
+        {
+            selectClip (hit.ref);
+            beginEdit ("Delete Volume Point");
+            auto& points = session.tracks[(size_t) hit.ref.track].clips[(size_t) hit.ref.clip].envelope.points;
+            points.erase (points.begin() + hit.point);
+            edited();
+            repaint();
+            return;
+        }
+    }
 
     if (e.mods.isPopupMenu())
     {
@@ -670,6 +850,26 @@ void MultitrackView::mouseDown (const juce::MouseEvent& e)
     if (hit.ref.track >= 0)
     {
         selectClip (hit.ref);
+
+        if (hit.mode == DragMode::envelopePoint)
+        {
+            dragMode = DragMode::envelopePoint;
+            dragPoint = hit.point;
+            if (dragPoint < 0)
+            {
+                // A new point on the line where it was clicked (no jump in level); drag to set it.
+                beginEdit ("Add Volume Point");
+                dragStarted = true;
+                auto& clip = session.tracks[(size_t) hit.ref.track].clips[(size_t) hit.ref.clip];
+                const auto sample = juce::jlimit (clip.sourceStart, clip.sourceStart + clip.playSamples(),
+                                                  clip.sourceStart + (juce::int64) std::llround ((secondsForX ((float) e.x) - clip.start) * clip.rate()));
+                dragPoint = clip.envelope.add (sample, clip.envelope.gainAt ((double) sample));
+                edited();
+                repaint();
+            }
+            return;
+        }
+
         const auto& clip = session.tracks[(size_t) hit.ref.track].clips[(size_t) hit.ref.clip];
         dragOriginal = clip;
         dragMode = clip.locked ? DragMode::none : hit.mode;
@@ -699,6 +899,25 @@ void MultitrackView::mouseDown (const juce::MouseEvent& e)
 
 void MultitrackView::mouseDrag (const juce::MouseEvent& e)
 {
+    if (dragMode == DragMode::pan)
+    {
+        viewStart = panStartView - e.getDistanceFromDragStartX() * secondsPerPixel;
+        scrollY = panStartScroll - e.getDistanceFromDragStartY();
+        fit = false;
+        clampView();
+        layoutHeaders();
+        updateScrollBars();
+        repaint();
+        return;
+    }
+
+    if (dragMode == DragMode::scrub)
+    {
+        setCursor (juce::jmax (0.0, secondsForX ((float) juce::jlimit (lanesArea.getX(), lanesArea.getRight(), e.x))));
+        setDragInfo (formatTimeShort (cursor, 3), e.getPosition());
+        return;
+    }
+
     if (dragMode == DragMode::none || ! hasSelectedClip())
         return;
 
@@ -707,11 +926,20 @@ void MultitrackView::mouseDrag (const juce::MouseEvent& e)
         if (e.getDistanceFromDragStart() < 3)
             return;
         dragStarted = true;
-        beginEdit (dragMode == DragMode::move      ? "Move Clip"
-                 : dragMode == DragMode::trimStart ? "Trim Clip Start"
-                 : dragMode == DragMode::trimEnd   ? "Trim Clip End"
-                 : dragMode == DragMode::fadeIn    ? "Fade In"
-                                                   : "Fade Out");
+        beginEdit (dragMode == DragMode::move          ? "Move Clip"
+                 : dragMode == DragMode::trimStart     ? "Trim Clip Start"
+                 : dragMode == DragMode::trimEnd       ? "Trim Clip End"
+                 : dragMode == DragMode::fadeIn        ? "Fade In"
+                 : dragMode == DragMode::envelopePoint ? "Move Volume Point"
+                                                       : "Fade Out");
+    }
+
+    if (dragMode == DragMode::envelopePoint)
+    {
+        dragEnvelopePoint (e);
+        edited();
+        repaint();
+        return;
     }
 
     const bool free = e.mods.isAltDown();
@@ -798,7 +1026,10 @@ void MultitrackView::mouseDrag (const juce::MouseEvent& e)
 
 void MultitrackView::mouseUp (const juce::MouseEvent&)
 {
-    if (dragStarted)
+    if (dragMode == DragMode::scrub && onCursorSet)
+        onCursorSet (cursor);
+
+    if (dragStarted && dragMode != DragMode::envelopePoint)
     {
         // Keep each track's clips in time order (drawing order and hit-testing rely on it).
         if (hasSelectedClip())
@@ -825,9 +1056,10 @@ void MultitrackView::mouseUp (const juce::MouseEvent&)
 void MultitrackView::mouseMove (const juce::MouseEvent& e)
 {
     const auto newHover = hitTest (e.getPosition());
-    const bool hoverChanged = newHover.ref != hover.ref || newHover.mode != hover.mode;
+    const bool hoverChanged = newHover.ref != hover.ref || newHover.mode != hover.mode || newHover.point != hover.point;
     hover = newHover;
-    const bool locked = hover.ref.track >= 0 && session.tracks[(size_t) hover.ref.track].clips[(size_t) hover.ref.clip].locked;
+    const bool locked = hover.ref.track >= 0 && hover.mode != DragMode::envelopePoint
+                        && session.tracks[(size_t) hover.ref.track].clips[(size_t) hover.ref.clip].locked;
 
     switch (locked ? DragMode::none : hover.mode)
     {
@@ -836,6 +1068,9 @@ void MultitrackView::mouseMove (const juce::MouseEvent& e)
         case DragMode::fadeIn:
         case DragMode::fadeOut:   setMouseCursor (juce::MouseCursor::CrosshairCursor); break;
         case DragMode::move:      setMouseCursor (juce::MouseCursor::DraggingHandCursor); break;
+        case DragMode::envelopePoint:
+            setMouseCursor (hover.point >= 0 ? juce::MouseCursor::UpDownLeftRightResizeCursor : juce::MouseCursor::PointingHandCursor);
+            break;
         case DragMode::none:
         default:                  setMouseCursor (juce::MouseCursor::NormalCursor); break;
     }
@@ -865,11 +1100,26 @@ void MultitrackView::mouseExit (const juce::MouseEvent&)
 
 void MultitrackView::mouseDoubleClick (const juce::MouseEvent& e)
 {
-    if (e.mods.isPopupMenu())
+    if (e.mods.isPopupMenu() || e.mods.isMiddleButtonDown())
         return;
-    const auto hit = clipAt (e.getPosition());
-    if (hit.track >= 0 && onClipDoubleClicked)
-        onClipDoubleClicked (hit);
+
+    const auto hit = hitTest (e.getPosition());
+    if (hit.mode == DragMode::envelopePoint)
+    {
+        // Double-click a volume point to remove it.
+        if (hit.point >= 0)
+        {
+            beginEdit ("Delete Volume Point");
+            auto& points = session.tracks[(size_t) hit.ref.track].clips[(size_t) hit.ref.clip].envelope.points;
+            points.erase (points.begin() + hit.point);
+            edited();
+            repaint();
+        }
+        return;
+    }
+
+    if (hit.ref.track >= 0 && onClipDoubleClicked)
+        onClipDoubleClicked (hit.ref);
 }
 
 void MultitrackView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
@@ -878,6 +1128,14 @@ void MultitrackView::mouseWheelMove (const juce::MouseEvent& e, const juce::Mous
     // in time; over the track headers, or with Ctrl, the wheel scrolls the tracks up and down.
     const bool horizontalGesture = std::abs (wheel.deltaX) > std::abs (wheel.deltaY);
     const bool overHeaders = e.x < lanesArea.getX();
+
+    if (e.mods.isAltDown() && ! horizontalGesture)
+    {
+        // Alt+wheel: taller or shorter tracks.
+        if (wheel.deltaY != 0.0f)
+            setTrackHeight (trackHeight + (wheel.deltaY > 0.0f ? 12 : -12));
+        return;
+    }
 
     if (e.mods.isShiftDown() || horizontalGesture)
     {
@@ -1122,6 +1380,7 @@ void MultitrackView::paintClip (juce::Graphics& g, int trackIndex, const Track& 
     const int px0 = juce::jmax ((int) std::floor (box.getX()), lanesArea.getX());
     const int px1 = juce::jmin ((int) std::ceil (box.getRight()), lanesArea.getRight());
     const auto playEnd = clip.sourceStart + clip.playSamples();
+    size_t envHint = 0;
     for (int px = px0; px < px1; ++px)
     {
         const auto t0 = secondsForX ((float) px) - clip.start;
@@ -1138,7 +1397,9 @@ void MultitrackView::paintClip (juce::Graphics& g, int trackIndex, const Track& 
             mm.lo = juce::jmin (mm.lo, other.lo);
             mm.hi = juce::jmax (mm.hi, other.hi);
         }
-        const float k = gain * fadeAt (juce::jlimit (0.0, length, (t0 + t1) * 0.5));
+        float k = gain * fadeAt (juce::jlimit (0.0, length, (t0 + t1) * 0.5));
+        if (! clip.envelope.isEmpty())
+            k *= clip.envelope.gainAt ((double) (s0 + s1) * 0.5, envHint);
         const auto top = mid - juce::jlimit (-1.0f, 1.0f, mm.hi * k) * halfHeight;
         const auto bottom = mid - juce::jlimit (-1.0f, 1.0f, mm.lo * k) * halfHeight;
         columns.addRectangle ((float) px, top, 1.6f, juce::jmax (1.0f, bottom - top));
@@ -1179,6 +1440,45 @@ void MultitrackView::paintClip (juce::Graphics& g, int trackIndex, const Track& 
     };
     drawFade (true);
     drawFade (false);
+
+    // Volume points: an amber line (0 dB at the top, silence at the bottom of the waveform area).
+    if (envelopeMode || ! clip.envelope.isEmpty())
+    {
+        const auto area = envelopeArea (box);
+        const auto yFor = [&] (float gainValue) { return area.getBottom() - gainValue * area.getHeight(); };
+        const auto sampleAt = [&] (float x) { return (double) clip.sourceStart + (secondsForX (x) - clip.start) * clip.rate(); };
+
+        juce::Path line;
+        size_t hint = 0;
+        bool started = false;
+        for (int px = px0; px <= px1; px += 2)
+        {
+            const auto y = yFor (clip.envelope.gainAt (sampleAt ((float) px), hint));
+            if (! started) { line.startNewSubPath ((float) px, y); started = true; }
+            else           line.lineTo ((float) px, y);
+        }
+        const auto amber = theme::envelope.withMultipliedAlpha (alpha * (envelopeMode ? 1.0f : 0.7f));
+        g.setColour (amber);
+        g.strokePath (line, juce::PathStrokeType (envelopeMode ? 2.0f : 1.5f));
+
+        if (envelopeMode)
+        {
+            const bool hoveredClip = hovered && hover.mode == DragMode::envelopePoint;
+            for (int i = 0; i < (int) clip.envelope.points.size(); ++i)
+            {
+                const auto& p = clip.envelope.points[(size_t) i];
+                const auto x = xForSeconds (clip.start + (double) (p.sample - clip.sourceStart) / clip.rate());
+                if (x < box.getX() - 4.0f || x > box.getRight() + 4.0f)
+                    continue;
+                const bool hot = hoveredClip && hover.point == i;
+                const auto dot = juce::Rectangle<float> (hot ? 11.0f : 9.0f, hot ? 11.0f : 9.0f).withCentre ({ x, yFor (p.gain) });
+                g.setColour (hot ? juce::Colours::white : amber);
+                g.fillEllipse (dot);
+                g.setColour (juce::Colours::black.withAlpha (0.5f));
+                g.drawEllipse (dot, 1.0f);
+            }
+        }
+    }
 
     // Title: name, with the clip volume, mute and lock when set.
     juce::String text;

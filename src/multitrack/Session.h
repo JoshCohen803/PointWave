@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio/AudioData.h"
+#include "edit/Envelope.h"
 
 namespace pointwave
 {
@@ -36,6 +37,7 @@ struct Clip
     bool fadeInAuto = false, fadeOutAuto = false; // made by an overlap (auto crossfade), not by hand
 
     float gainDb = 0.0f;                   // clip volume, on top of the track's
+    Envelope envelope;                     // volume points, at positions in 'data' (so trims and splits keep them on the audio)
     bool mute = false, locked = false;
 
     // Where the audio came from, for saving sessions: 'data' is samples [fileOffset, fileOffset + data length)
@@ -115,6 +117,7 @@ struct MixSnapshot
         double offset = 0.0;  // first source sample played
         double fadeIn = 0.0, fadeOut = 0.0; // in session samples
         FadeShape fadeInShape = FadeShape::linear, fadeOutShape = FadeShape::linear;
+        std::shared_ptr<const Envelope> envelope; // clip volume points (null: none), in source samples
         float gainL = 1.0f, gainR = 1.0f;
     };
 

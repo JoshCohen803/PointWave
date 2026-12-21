@@ -309,6 +309,45 @@ int runMultitrackTests()
         dir.deleteRecursively();
     }
 
+    {
+        // Clip volume points: a ramp from full level down to half, placed on the audio.
+        std::cout << "Clip volume points\n";
+        Session s;
+        s.sampleRate = 44100.0;
+        s.tracks.push_back (track (constant (44100.0, 1, 4.0, 0.5f), 1.0));
+        auto& clip = s.tracks[0].clips[0];
+        clip.envelope.add (44100, 1.0f);   // 1 s into the audio (timeline 2 s)
+        clip.envelope.add (88200, 0.5f);   // 2 s into the audio (timeline 3 s)
+
+        auto mix = renderMixdown (s);
+        const auto at = [&] (double seconds) { return mix->buffer.getSample (0, (int) std::llround (seconds * 44100.0)); };
+        check (near (at (1.5), 0.5f), "before the first point: its level (full)");
+        check (near (at (2.5), 0.5f * 0.75f), "half way along the ramp: three quarters");
+        check (near (at (4.0), 0.25f), "after the last point: its level (half)");
+
+        // Trimming the start leaves the points on the same audio.
+        trimClipStart (clip, 2.5);
+        mix = renderMixdown (s);
+        check (near (at (2.5), 0.5f * 0.75f), "after trimming, the ramp is still on the same audio");
+
+        // Saved and reopened.
+        const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("PointWaveEnvelopeTest");
+        dir.deleteRecursively();
+        dir.createDirectory();
+        const auto file = dir.getChildFile ("Points.pwsession");
+        check (saveSessionFile (s, file).isEmpty(), "project with volume points saved");
+        auto loaded = loadSessionFile (file, [] { return false; });
+        const bool ok = loaded.session.tracks.size() == 1 && loaded.session.tracks[0].clips.size() == 1
+                        && loaded.session.tracks[0].clips[0].envelope == clip.envelope;
+        check (ok, "volume points survive saving");
+        if (ok)
+        {
+            auto again = renderMixdown (loaded.session);
+            check (near (again->buffer.getSample (0, (int) (2.5 * 44100)), 0.5f * 0.75f), "reopened project plays the ramp");
+        }
+        dir.deleteRecursively();
+    }
+
     std::cout << (failures == 0 ? "all multitrack checks passed\n" : "SOME MULTITRACK CHECKS FAILED\n");
     return failures;
 }

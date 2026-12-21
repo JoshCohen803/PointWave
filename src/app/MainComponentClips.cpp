@@ -379,8 +379,8 @@ void MainComponent::navigate (juce::CommandID command, bool bigStep)
         case CommandIDs::navCursorLeft:
         case CommandIDs::navCursorRight:
         {
-            // 10 pixels at the current zoom (Shift: 100), so the step suits what's on screen.
-            const double pixels = (bigStep ? 100.0 : 10.0) * (command == CommandIDs::navCursorLeft ? -1.0 : 1.0);
+            // 10 pixels at the current zoom, so the step suits what's on screen. Shift: 1 pixel, for fine placement.
+            const double pixels = (bigStep ? 1.0 : 10.0) * (command == CommandIDs::navCursorLeft ? -1.0 : 1.0);
             if (multitrack)
             {
                 multitrackGoTo (juce::jmax (0.0, now + pixels * multitrackView.getSecondsPerPixel()));

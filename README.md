@@ -26,7 +26,7 @@ A Windows audio editor for radio production.
   - Right-click a clip for all of these. Ctrl+C / Ctrl+X / Ctrl+V copy, cut and paste clips at the cursor, Ctrl+D duplicates, and Insert adds an audio file at the cursor.
   - Clip volume points (E in multitrack): click a clip to add a point on its amber line, then drag points to ramp or duck it. Shift+drag changes only the level; double-click or right-click a point to remove it. The points stay on the audio when you trim or split.
   - While you drag, the exact times show beside the mouse. While you hover, the time under the mouse shows on the ruler.
-  - Moving around: Tab / Shift+Tab jump between clip edges. Left / Right move the cursor (Shift moves further). Up / Down select the track above or below, and its clip at the cursor. Alt+Left / Right nudge the selected clip by 10 ms (add Shift for 100 ms). Ctrl+Up / Down or Alt+wheel make tracks taller or shorter. Ctrl+/ zooms to the selected clip. Drag along the ruler to scrub the cursor, and drag with the middle button to pan.
+  - Moving around: Tab / Shift+Tab jump between clip edges. Left / Right move the cursor; hold Shift for a fine step. Up / Down select the track above or below, and its clip at the cursor. Alt+Left / Right nudge the selected clip by 10 ms (add Shift for 100 ms). Ctrl+Up / Down or Alt+wheel make tracks taller or shorter. Ctrl+/ zooms to the selected clip. Drag along the ruler to scrub the cursor, and drag with the middle button to pan.
 - Even Out Volume (Effects menu, Ctrl+Alt+L): for long talk recordings where some parts are much quieter than others. It brings quiet parts up and loud parts down so the whole recording sits at one level, without bringing up pauses or room noise. It then sets the final loudness (-16 LUFS by default) with peaks under -1 dBTP. Choose Gentle, Medium or Strong; Strong is for very uneven recordings.
 - Resizable panels: drag the gaps between the Files list, the workspace, the meters and the Volume/Speed panel. Sizes are remembered; double-click a gap to reset it.
 - A modern dark interface (with a light theme), an interface size setting (100–150%) and a choice of audio output device (Settings).
@@ -76,7 +76,7 @@ These follow ocenaudio where it has an equivalent.
 | Normalize clip | Ctrl+Shift+N |
 | Clip volume points on/off (multitrack) | E |
 | Next / previous clip edge | Tab / Shift+Tab |
-| Cursor left / right (Shift: further) | Left / Right |
+| Cursor left / right (Shift: fine step) | Left / Right |
 | Track above / below (waveform: previous / next file) | Up / Down |
 | Nudge clip 10 ms (Shift: 100 ms) | Alt+Left / Alt+Right |
 | Taller / shorter tracks | Ctrl+Up / Ctrl+Down (or Alt+wheel) |

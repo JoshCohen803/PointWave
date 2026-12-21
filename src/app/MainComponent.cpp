@@ -1469,14 +1469,14 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             break;
 
         case CommandIDs::navCursorLeft:
-            info.setInfo ("Cursor Left", "Move the cursor left a little (Shift: further)", "Controls", 0);
+            info.setInfo ("Cursor Left", "Move the cursor left a little (Shift: a fine step)", "Controls", 0);
             info.addDefaultKeypress (juce::KeyPress::leftKey, 0);
             info.addDefaultKeypress (juce::KeyPress::leftKey, juce::ModifierKeys::shiftModifier);
             info.setActive (transport);
             break;
 
         case CommandIDs::navCursorRight:
-            info.setInfo ("Cursor Right", "Move the cursor right a little (Shift: further)", "Controls", 0);
+            info.setInfo ("Cursor Right", "Move the cursor right a little (Shift: a fine step)", "Controls", 0);
             info.addDefaultKeypress (juce::KeyPress::rightKey, 0);
             info.addDefaultKeypress (juce::KeyPress::rightKey, juce::ModifierKeys::shiftModifier);
             info.setActive (transport);

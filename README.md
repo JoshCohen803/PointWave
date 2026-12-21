@@ -13,7 +13,7 @@ A Windows audio editor for radio production.
 - Loudness: integrated and short-term LUFS and true peak in the status bar, plus Analyze > Loudness Statistics for the whole file or a selection.
 - Editing: cut, copy, paste, delete and trim, with undo/redo (the last 200 edits per file).
 - Volume envelope (the envelope button, or E): an orange line over the waveform on its own dB scale. Click the line to add a point, drag points to ramp the level down and back up (Shift+drag changes only the level), double-click or right-click a point to remove it. You hear it straight away, even while playing; it moves with cuts and pastes, can be undone, and is written into the file when you save. Edit > Apply Volume Envelope writes it in now; Edit > Clear Volume Envelope removes it.
-- Effects (on the selection, or the whole file without one): Fade In/Out, Gain, Normalize, Loudness Normalize (LUFS target with a true-peak ceiling), Compressor, Limiter, Noise Gate, Filter/EQ (high-pass, low-pass, shelves, bell, notch), Reverb, Echo, Reverse, Invert Polarity, Remove DC Offset, Silence. Effects with settings have Preview, which loops up to 30 seconds of the processed audio while you adjust them. Long files are processed in the background (Esc cancels). Every effect can be undone.
+- Effects (on the selection, or the whole file without one): Fade In/Out, Gain, Normalize, Loudness Normalize (LUFS target with a true-peak ceiling), Even Out Volume, Compressor, Limiter, Noise Gate, Filter/EQ (high-pass, low-pass, shelves, bell, notch), Reverb, Echo, Reverse, Invert Polarity, Remove DC Offset, Silence. Effects with settings have Preview, which loops up to 30 seconds of the processed audio while you adjust them. Long files are processed in the background (Esc cancels). Every effect can be undone.
 - Save to WAV (16-bit, 24-bit or 32-bit float) or FLAC. Saving to MP3 is done with Render. Saving writes a temporary file first, so a failed save never damages the original. PointWave asks before closing a file with unsaved changes.
 - Render (File > Render, Ctrl+Alt+R, or the toolbar button): writes WAV (16/24/32-bit float), FLAC (16/24-bit) or MP3 (128-320 kbps, using the encoder built into Windows), at the source rate, 44.1 kHz or 48 kHz. In multitrack it renders the session exactly as you hear it (mute, solo, volume and pan), with no mixdown step; otherwise it renders the current file, including its volume envelope. The last format and folder are remembered.
 - VST3 plug-ins: Settings > Plug-ins (or Effects > VST3 Plug-ins > Find Plug-ins...) scans for installed VST3 effects. They then appear under Effects > VST3 Plug-ins, grouped by maker. Each one opens in its own window with Preview (live, through the plug-in), Apply and Cancel. Plug-in settings are remembered, and applying a plug-in can be undone like any other effect.
@@ -24,7 +24,10 @@ A Windows audio editor for radio production.
   - Split at the cursor with S. Trim the selected clip's start or end to the cursor with [ and ].
   - Clip Properties (F2, or double-click a clip): type the exact position, length, start in source, fade lengths and curves, and volume. Normalize, mute and lock are there too.
   - Right-click a clip for all of these. Ctrl+C / Ctrl+X / Ctrl+V copy, cut and paste clips at the cursor, Ctrl+D duplicates, and Insert adds an audio file at the cursor.
+  - Clip volume points (E in multitrack): click a clip to add a point on its amber line, then drag points to ramp or duck it. Shift+drag changes only the level; double-click or right-click a point to remove it. The points stay on the audio when you trim or split.
   - While you drag, the exact times show beside the mouse. While you hover, the time under the mouse shows on the ruler.
+  - Moving around: Tab / Shift+Tab jump between clip edges. Left / Right move the cursor (Shift moves further). Up / Down select the track above or below, and its clip at the cursor. Alt+Left / Right nudge the selected clip by 10 ms (add Shift for 100 ms). Ctrl+Up / Down or Alt+wheel make tracks taller or shorter. Ctrl+/ zooms to the selected clip. Drag along the ruler to scrub the cursor, and drag with the middle button to pan.
+- Even Out Volume (Effects menu, Ctrl+Alt+L): for long talk recordings where some parts are much quieter than others. It brings quiet parts up and loud parts down so the whole recording sits at one level, without bringing up pauses or room noise. It then sets the final loudness (-16 LUFS by default) with peaks under -1 dBTP. Choose Gentle, Medium or Strong; Strong is for very uneven recordings.
 - Resizable panels: drag the gaps between the Files list, the workspace, the meters and the Volume/Speed panel. Sizes are remembered; double-click a gap to reset it.
 - A modern dark interface (with a light theme), an interface size setting (100–150%) and a choice of audio output device (Settings).
 
@@ -71,6 +74,14 @@ These follow ocenaudio where it has an equivalent.
 | Insert audio file at the cursor | Insert |
 | Mute / lock clip | Alt+M / Alt+L |
 | Normalize clip | Ctrl+Shift+N |
+| Clip volume points on/off (multitrack) | E |
+| Next / previous clip edge | Tab / Shift+Tab |
+| Cursor left / right (Shift: further) | Left / Right |
+| Track above / below (waveform: previous / next file) | Up / Down |
+| Nudge clip 10 ms (Shift: 100 ms) | Alt+Left / Alt+Right |
+| Taller / shorter tracks | Ctrl+Up / Ctrl+Down (or Alt+wheel) |
+| Zoom to the selected clip | Ctrl+/ |
+| Even Out Volume | Ctrl+Alt+L |
 | Loudness statistics | Ctrl+Shift+L |
 | Settings | Ctrl+, |
 

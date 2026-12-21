@@ -1530,6 +1530,8 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             {
                 const auto& fx = *effects[(size_t) index];
                 info.setInfo (fx.getName() + (fx.hasDialog() ? "..." : ""), fx.getDescription(), "Effects", 0);
+                if (fx.getId() == "evenOutVolume")
+                    info.addDefaultKeypress ('l', ctrl | juce::ModifierKeys::altModifier);
                 info.setActive (canEdit());
             }
             break;

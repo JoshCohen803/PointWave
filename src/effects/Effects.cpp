@@ -189,6 +189,163 @@ public:
     }
 };
 
+// Even Out Volume: a slow, automatic volume rider for talk (interviews, shows, phone-ins).
+// Quiet passages come up and loud ones come down toward the file's overall loudness, over
+// several seconds, so it doesn't pump like a compressor. Pauses keep the gain of the speech
+// around them, so room noise isn't pushed up. Then the whole file is set to a loudness target
+// with peaks kept under -1 dBTP.
+class EvenOutVolumeEffect final : public Effect
+{
+public:
+    juce::String getId() const override   { return "evenOutVolume"; }
+    juce::String getName() const override { return "Even Out Volume"; }
+    juce::String getDescription() const override
+    {
+        return "Brings quiet parts up and loud parts down so the whole recording sits at one steady level, "
+               "then sets its loudness for air. Pauses and background noise aren't brought up.";
+    }
+
+    static juce::StringArray targetNames()
+    {
+        return { "-16 LUFS (radio, streaming, podcasts)", "-14 LUFS (louder)", "-23 LUFS (EBU broadcast)",
+                 "-24 LUFS (US broadcast, ATSC A/85)", "Keep its overall loudness" };
+    }
+
+    std::vector<EffectParam> getParams() const override
+    {
+        return { choice ("strength", "How much", { "Gentle", "Medium", "Strong" }, 1),
+                 choice ("target", "Final loudness", targetNames(), 0) };
+    }
+
+    bool process (juce::AudioBuffer<float>& audio, double sampleRate, const ParamValues& v, const ProgressFn& progress,
+                  juce::String& error) const override
+    {
+        const auto n = audio.getNumSamples();
+        const int channels = juce::jmin (audio.getNumChannels(), LoudnessMeter::maxChannels);
+        const int block = juce::jmax (1, juce::roundToInt (sampleRate * 0.1)); // 100 ms
+        const int numBlocks = (n + block - 1) / block;
+        if (numBlocks < 30)
+        {
+            error = "Even Out Volume needs at least a few seconds of audio.";
+            return false;
+        }
+
+        bool cancelled = false;
+        auto report = [&] (float p) { if (progress != nullptr && ! progress (p)) cancelled = true; return ! cancelled; };
+
+        // 1. Loudness every 100 ms (K-weighted, 400 ms window), centred on each block.
+        LoudnessMeter meter;
+        meter.prepare (sampleRate, channels, false);
+        std::vector<float> momentary ((size_t) numBlocks);
+        std::vector<const float*> ptrs ((size_t) channels);
+        for (int b = 0; b < numBlocks; ++b)
+        {
+            const int start = b * block, len = juce::jmin (block, n - start);
+            for (int ch = 0; ch < channels; ++ch)
+                ptrs[(size_t) ch] = audio.getReadPointer (ch, start);
+            meter.process (ptrs.data(), channels, len);
+            momentary[(size_t) b] = meter.getMomentary();
+            if (b % 200 == 0 && ! report (0.25f * (float) b / (float) numBlocks))
+                return false;
+        }
+        std::vector<float> level ((size_t) numBlocks);
+        for (int i = 0; i < numBlocks; ++i)
+            level[(size_t) i] = momentary[(size_t) juce::jmin (numBlocks - 1, i + 2)]; // the window ends 2 blocks later
+
+        const auto overall = analyseLoudness (audio, sampleRate, 0, n, [&] { return ! report (0.3f); }).integrated;
+        if (cancelled)
+            return false;
+        if (overall <= LoudnessMeter::silence + 1.0f)
+        {
+            error = "The audio is too quiet to measure.";
+            return false;
+        }
+
+        // 2. How far each stretch is from the overall level, averaged over a few seconds of speech.
+        const int strength = juce::jlimit (0, 2, juce::roundToInt (value (v, "strength", 1.0f)));
+        static constexpr int windowBlocks[] = { 60, 30, 16 };     // 6 s, 3 s, 1.6 s
+        static constexpr float amount[]     = { 0.7f, 1.0f, 1.0f };
+        static constexpr float maxBoost[]   = { 8.0f, 12.0f, 20.0f };
+        static constexpr float maxCut[]     = { 8.0f, 12.0f, 20.0f };
+        const float pauseBelow = juce::jmax (overall - 20.0f, -70.0f);
+
+        std::vector<double> energy ((size_t) numBlocks + 1, 0.0), count ((size_t) numBlocks + 1, 0.0);
+        for (int i = 0; i < numBlocks; ++i)
+        {
+            const bool speech = level[(size_t) i] >= pauseBelow;
+            energy[(size_t) i + 1] = energy[(size_t) i] + (speech ? std::pow (10.0, level[(size_t) i] / 10.0) : 0.0);
+            count[(size_t) i + 1] = count[(size_t) i] + (speech ? 1.0 : 0.0);
+        }
+
+        std::vector<float> gainDb ((size_t) numBlocks, std::numeric_limits<float>::quiet_NaN());
+        const int half = windowBlocks[strength] / 2;
+        for (int i = 0; i < numBlocks; ++i)
+        {
+            if (level[(size_t) i] < pauseBelow)
+                continue; // a pause: filled in below
+            const int a = juce::jmax (0, i - half), b = juce::jmin (numBlocks, i + half + 1);
+            const auto c = count[(size_t) b] - count[(size_t) a];
+            if (c <= 0.0)
+                continue;
+            const auto local = (float) (10.0 * std::log10 ((energy[(size_t) b] - energy[(size_t) a]) / c));
+            gainDb[(size_t) i] = juce::jlimit (-maxCut[strength], maxBoost[strength], (overall - local) * amount[strength]);
+        }
+
+        // Pauses hold the gain of the speech before them (the start takes the first speech's).
+        float last = std::numeric_limits<float>::quiet_NaN();
+        for (auto& g : gainDb)
+            if (std::isnan (g)) g = last; else last = g;
+        float first = 0.0f;
+        for (auto g : gainDb)
+            if (! std::isnan (g)) { first = g; break; }
+        for (auto& g : gainDb)
+            if (std::isnan (g)) g = first;
+
+        // Smooth over about a second so the level glides rather than steps.
+        std::vector<float> smooth ((size_t) numBlocks);
+        {
+            constexpr int k = 5;
+            for (int i = 0; i < numBlocks; ++i)
+            {
+                float sum = 0.0f;
+                int m = 0;
+                for (int j = juce::jmax (0, i - k); j <= juce::jmin (numBlocks - 1, i + k); ++j, ++m)
+                    sum += gainDb[(size_t) j];
+                smooth[(size_t) i] = sum / (float) m;
+            }
+        }
+        if (! report (0.4f))
+            return false;
+
+        // 3. Apply, gliding between block centres.
+        std::vector<float> lin ((size_t) numBlocks);
+        for (int i = 0; i < numBlocks; ++i)
+            lin[(size_t) i] = dbToGain (smooth[(size_t) i]);
+        for (int ch = 0; ch < audio.getNumChannels(); ++ch)
+        {
+            auto* d = audio.getWritePointer (ch);
+            for (int s = 0; s < n; ++s)
+            {
+                const double pos = (double) s / block - 0.5;
+                const int i = juce::jlimit (0, numBlocks - 1, (int) std::floor (pos));
+                const int j = juce::jmin (numBlocks - 1, i + 1);
+                const auto t = (float) juce::jlimit (0.0, 1.0, pos - i);
+                d[s] *= lin[(size_t) i] + (lin[(size_t) j] - lin[(size_t) i]) * t;
+            }
+        }
+        if (! report (0.55f))
+            return false;
+
+        // 4. The final loudness, with true peaks under -1 dBTP.
+        static constexpr float targets[] = { -16.0f, -14.0f, -23.0f, -24.0f };
+        const int targetIndex = juce::jlimit (0, 4, juce::roundToInt (value (v, "target", 0.0f)));
+        ParamValues norm { { "target", targetIndex < 4 ? targets[targetIndex] : overall }, { "ceiling", -1.0f }, { "limit", 0.0f } };
+        LoudnessNormalizeEffect normalize;
+        return normalize.process (audio, sampleRate, norm,
+                                  [&] (float p) { return progress == nullptr || progress (0.55f + 0.45f * p); }, error);
+    }
+};
+
 // --- Dynamics ------------------------------------------------------------------------
 
 class CompressorEffect final : public Effect
@@ -435,6 +592,7 @@ const std::vector<std::unique_ptr<Effect>>& builtInEffects()
         e.push_back (std::make_unique<GainEffect>());
         e.push_back (std::make_unique<NormalizeEffect>());
         e.push_back (std::make_unique<LoudnessNormalizeEffect>());
+        e.push_back (std::make_unique<EvenOutVolumeEffect>());
         e.push_back (nullptr);
         e.push_back (std::make_unique<CompressorEffect>());
         e.push_back (std::make_unique<LimiterEffect>());

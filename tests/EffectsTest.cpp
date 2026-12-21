@@ -2,6 +2,7 @@
 #include "effects/Effect.h"
 #include "analysis/Loudness.h"
 #include <iostream>
+#include <tuple>
 
 using namespace pointwave;
 
@@ -139,6 +140,41 @@ int runEffectTests()
         check (std::abs (b.getSample (0, 999) - original.getSample (0, 999) * 0.5f) < 1.0e-5f, "gain -6.02 dB halves the level");
         run ("reverse", b, rate, {});
         check (std::abs (b.getSample (1, 0) - original.getSample (1, 999) * 0.5f) < 1.0e-5f, "reverse");
+    }
+
+    for (const auto [jumpDb, strength, allowed] : { std::tuple { 10.0f, 1.0f, 2.0f }, std::tuple { 18.0f, 2.0f, 3.0f } })
+    {
+        // Even Out Volume on a talk-like recording: 30 s quiet then 30 s loud, phrases of 2 s
+        // with 0.5 s pauses that only hold faint room noise.
+        juce::Random random (7);
+        const float quietLevel = 0.24f * std::pow (10.0f, -jumpDb / 20.0f);
+        juce::AudioBuffer<float> b (2, (int) rate * 60);
+        for (int i = 0; i < b.getNumSamples(); ++i)
+        {
+            const double t = i / rate;
+            const bool pause = std::fmod (t, 2.5) >= 2.0;
+            const float level = pause ? 0.0005f : (t < 30.0 ? quietLevel : 0.24f);
+            const float x = level * (random.nextFloat() * 2.0f - 1.0f) * (pause ? 1.0f : (0.6f + 0.4f * (float) std::sin (t * 9.0)));
+            b.setSample (0, i, x);
+            b.setSample (1, i, x);
+        }
+        const auto noiseBefore = rmsDb (b, (int) (rate * 2.1), (int) (rate * 0.3));
+
+        run ("evenOutVolume", b, rate, { { "strength", strength }, { "target", 0.0f } });
+        const auto quiet = analyseLoudness (b, rate, (juce::int64) (rate * 5), (juce::int64) (rate * 25));
+        const auto loud = analyseLoudness (b, rate, (juce::int64) (rate * 35), (juce::int64) (rate * 55));
+        const auto whole = analyseLoudness (b, rate, 0, b.getNumSamples());
+        const auto difference = std::abs (loud.integrated - quiet.integrated);
+        check (difference < allowed, (strength > 1.5f ? "strong" : "medium") + juce::String (": even out volume brings a ") + juce::String (jumpDb, 0)
+                                         + " dB jump to under " + juce::String (allowed, 0) + " LU (got " + juce::String (difference, 1) + " LU)");
+        check (std::abs (whole.integrated + 16.0f) < 0.6f, "even out volume ends at -16 LUFS (got " + formatLufs (whole.integrated) + ")");
+        check (whole.truePeak <= -1.0f + 0.05f, "even out volume keeps true peak under -1 dBTP (got " + formatLufs (whole.truePeak) + ")");
+
+        // The pauses come up no more than the speech around them.
+        const auto speechGain = quiet.integrated - (-16.0f - jumpDb); // rough: the quiet speech started about jumpDb under
+        const auto noiseAfter = rmsDb (b, (int) (rate * 2.1), (int) (rate * 0.3));
+        check (noiseAfter - noiseBefore <= speechGain + 6.0f, "pauses aren't pushed up more than the speech (noise +"
+                                                                  + juce::String (noiseAfter - noiseBefore, 1) + " dB)");
     }
 
     std::cout << (failures == 0 ? "all effect checks passed\n" : "effect checks FAILED\n");

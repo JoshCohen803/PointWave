@@ -66,6 +66,8 @@ void MainComponent::setupMultitrack()
     };
 
     multitrackView.canOpenFiles = [this] (const juce::StringArray& files) { return isInterestedInFileDrag (files); };
+    multitrackView.onContextMenu = [this] (MultitrackView::ClipRef clip, double seconds) { showClipMenu (clip, seconds); };
+    multitrackView.onClipDoubleClicked = [this] (MultitrackView::ClipRef) { showClipProperties(); };
 
 }
 
@@ -198,13 +200,11 @@ void MainComponent::addClip (Clip clip, int track)
 
     clip.start = juce::jmax (0.0, clip.start);
 
-    auto& clips = session.tracks[(size_t) track].clips;
-    clips.push_back (clip);
-    std::stable_sort (clips.begin(), clips.end(), [] (const Clip& a, const Clip& b) { return a.start < b.start; });
-    int index = 0;
-    for (int c = 0; c < (int) clips.size(); ++c)
-        if (clips[(size_t) c].data == clip.data && clips[(size_t) c].start == clip.start)
-            index = c;
+    auto& t = session.tracks[(size_t) track];
+    t.clips.push_back (clip);
+    sortClips (t);
+    updateAutoCrossfades (t);
+    const int index = juce::jmax (0, findClip (t, clip));
 
     multitrackView.sessionChanged();
     multitrackView.selectClip ({ track, index });
@@ -449,9 +449,10 @@ void MainComponent::openSession (const juce::File& file)
             if (self->engine.isPlaying())
                 self->stopPlayback();
 
-            self->pushSessionUndo ("Open Session");
+            self->pushSessionUndo ("Open Project");
             self->session = std::move (loaded->session);
             self->sessionFile = file;
+            self->addRecentSession (file);
             self->sessionSavedVersion = self->sessionVersion;
             self->appProperties.getUserSettings()->setValue ("lastFolder", file.getParentDirectory().getFullPathName());
 
@@ -488,13 +489,14 @@ void MainComponent::saveSession (bool askForName, std::function<void (bool)> onD
 
         if (error.isNotEmpty())
         {
-            showEditError ("Couldn't save the session.\n\n" + error);
+            showEditError ("Couldn't save the project.\n\n" + error);
             if (onDone) onDone (false);
             return;
         }
 
         sessionFile = target;
         sessionSavedVersion = sessionVersion;
+        addRecentSession (target);
         commands.commandStatusChanged();
         updateStatus();
         refreshUpdateBar();
@@ -511,9 +513,9 @@ void MainComponent::saveSession (bool askForName, std::function<void (bool)> onD
     const auto suggested = sessionFile != juce::File()
                                ? sessionFile
                                : (lastFolder.isNotEmpty() ? juce::File (lastFolder) : juce::File::getSpecialLocation (juce::File::userMusicDirectory))
-                                     .getChildFile ("Session" + juce::String (sessionExtension));
+                                     .getChildFile ("Project" + juce::String (sessionExtension));
 
-    chooser = std::make_unique<juce::FileChooser> ("Save multitrack session", suggested, "*" + juce::String (sessionExtension));
+    chooser = std::make_unique<juce::FileChooser> ("Save project", suggested, "*" + juce::String (sessionExtension));
     juce::Component::SafePointer<MainComponent> safeThis (this);
     chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
                               | juce::FileBrowserComponent::warnAboutOverwriting,

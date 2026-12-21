@@ -52,6 +52,8 @@ public:
     std::function<void (int docIndex, int track, double start)> onDocDropped;          // track -1: new track
     std::function<void (const juce::StringArray& files, int track, double start)> onFilesDropped;
     std::function<bool (const juce::StringArray& files)> canOpenFiles;
+    std::function<void (ClipRef clip, double seconds)> onContextMenu;   // right-click (clip -1: empty lane)
+    std::function<void (ClipRef clip)> onClipDoubleClicked;
 
     static juce::String docDragPrefix() { return "pointwave-doc:"; }
 
@@ -62,6 +64,8 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
     // DragAndDropTarget (files dragged from Opened Files)
@@ -97,6 +101,17 @@ private:
     double fitSecondsPerPixel() const;
     ClipRef clipAt (juce::Point<int>) const;
     double snap (double start, double length, ClipRef moving) const;
+    double snapPoint (double seconds, ClipRef moving) const;
+
+    enum class DragMode { none, move, trimStart, trimEnd, fadeIn, fadeOut };
+    struct Hit
+    {
+        ClipRef ref;
+        DragMode mode = DragMode::none;
+    };
+    Hit hitTest (juce::Point<int>) const;
+    juce::Rectangle<float> clipBox (const Clip&, juce::Rectangle<int> lane) const;
+    void setDragInfo (const juce::String& text, juce::Point<int> at);
 
     void beginEdit (const juce::String& name) { if (onBeginEdit) onBeginEdit (name); }
     void edited()                             { if (onEdited) onEdited(); }
@@ -105,6 +120,7 @@ private:
     double rulerStep() const;
     void paintRuler (juce::Graphics&);
     void paintEmpty (juce::Graphics&);
+    void paintDragInfo (juce::Graphics&);
 
     Session& session;
     std::vector<std::unique_ptr<TrackHeader>> headers;
@@ -123,9 +139,17 @@ private:
     ClipRef selected;
     int selectedTrack = -1;
 
-    // Clip dragging
-    bool draggingClip = false, dragStarted = false;
-    double grabOffset = 0.0;       // seconds from the clip start to where it was grabbed
+    // Clip dragging: moving, trimming either end, or setting a fade.
+    DragMode dragMode = DragMode::none;
+    bool dragStarted = false;
+    double grabOffset = 0.0;       // seconds from the clip start (or the edge being trimmed) to where it was grabbed
+    Clip dragOriginal;             // the clip as it was when the drag began
+    juce::String dragInfo;         // times shown beside the mouse while dragging
+    juce::Point<int> dragInfoPos;
+
+    // Hover: the time under the mouse, and the clip part it would grab.
+    int hoverX = -1;
+    Hit hover;
 
     // Drop indicator
     int dropTrack = -2;

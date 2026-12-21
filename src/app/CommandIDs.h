@@ -59,8 +59,22 @@ enum CommandIDs : int
 
     helpCheckForUpdates,
     helpAbout,
+
+    // Multitrack clips and projects (6.4)
+    clipSplit,
+    clipTrimStartToCursor,
+    clipTrimEndToCursor,
+    clipProperties,
+    clipMute,
+    clipLock,
+    clipNormalize,
+    clipDuplicate,
+    clipInsertFile,
+    fileNewSession,
 };
 
 // Effects > (built-in effect N) is effectBase + N (index into builtInEffects()).
 constexpr int effectBase = 0x3000;
+// File > Recent Projects > (N) is recentSessionBase + N.
+constexpr int recentSessionBase = 0x7000;
 } // namespace pointwave

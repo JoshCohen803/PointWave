@@ -43,6 +43,7 @@ target_sources(PointWave PRIVATE
     src/app/MainComponentPlugins.cpp
     src/app/MainComponentMultitrack.cpp
     src/app/MainComponentRender.cpp
+    src/app/MainComponentClips.cpp
     src/multitrack/Session.cpp
     src/multitrack/SessionFile.cpp
     src/plugins/PluginHost.cpp

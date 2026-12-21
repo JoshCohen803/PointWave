@@ -160,6 +160,23 @@ private:
     void updateMultitrackLcd();
     void updateMultitrackStatus (juce::StringArray& sections);
 
+    // Clip editing and projects (MainComponentClips.cpp)
+    Clip* selectedClip();
+    void editSelectedClip (const juce::String& actionName, const std::function<void (Clip&)>& change);
+    void reselectClip (int track, const Clip& clip);
+    void splitClipsAt (double seconds);
+    void trimSelectedClipToCursor (bool start);
+    void showClipProperties();
+    void duplicateSelectedClip();
+    void copySelectedClip (bool cut);
+    void pasteClip();
+    void insertFileAtCursor();
+    void showClipMenu (MultitrackView::ClipRef clip, double seconds);
+    void newSession();
+    void addRecentSession (const juce::File& file);
+    void addRecentSessionsMenu (juce::PopupMenu& menu);
+    std::optional<Clip> clipClipboard;
+
     void save (std::shared_ptr<AudioDocument> doc, std::function<void (bool)> onDone = {});
     void saveAs (std::shared_ptr<AudioDocument> doc, std::function<void (bool)> onDone = {});
     void startSave (std::shared_ptr<AudioDocument> doc, juce::File target, SaveOptions options,

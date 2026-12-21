@@ -53,7 +53,7 @@ juce::String saveSessionFile (Session& session, const juce::File& target)
         }
 
     juce::XmlElement root ("PointWaveSession");
-    root.setAttribute ("version", 1);
+    root.setAttribute ("version", 2);
     root.setAttribute ("sampleRate", session.sampleRate);
 
     for (const auto& track : session.tracks)
@@ -76,6 +76,17 @@ juce::String saveSessionFile (Session& session, const juce::File& target)
             c->setAttribute ("relativeFile", clip.file.getRelativePathFrom (folder));
             c->setAttribute ("offset", juce::String (clip.fileOffset));
             c->setAttribute ("length", juce::String (clip.data->numSamples));
+            c->setAttribute ("sourceStart", juce::String (clip.sourceStart));
+            c->setAttribute ("sourceLength", juce::String (clip.playSamples()));
+            c->setAttribute ("fadeIn", clip.fadeIn);
+            c->setAttribute ("fadeOut", clip.fadeOut);
+            c->setAttribute ("fadeInShape", (int) clip.fadeInShape);
+            c->setAttribute ("fadeOutShape", (int) clip.fadeOutShape);
+            c->setAttribute ("fadeInAuto", clip.fadeInAuto);
+            c->setAttribute ("fadeOutAuto", clip.fadeOutAuto);
+            c->setAttribute ("gainDb", clip.gainDb);
+            c->setAttribute ("mute", clip.mute);
+            c->setAttribute ("locked", clip.locked);
         }
     }
 
@@ -151,27 +162,34 @@ LoadedSession loadSessionFile (const juce::File& file, const std::function<bool(
             if (length <= 0)
                 continue;
 
+            // The clip refers to the whole file, trimmed to the part it plays: one copy of the audio
+            // however many clips use it, and trims can be undone back out to the file's ends.
+            const auto trimStart = juce::jlimit<juce::int64> (0, length, c->getStringAttribute ("sourceStart", "0").getLargeIntValue());
+            const auto trimLength = juce::jlimit<juce::int64> (0, length - trimStart,
+                                                               c->getStringAttribute ("sourceLength", juce::String (length - trimStart)).getLargeIntValue());
+            if (trimLength <= 0)
+                continue;
+
             Clip clip;
             clip.name = c->getStringAttribute ("name", source.getFileNameWithoutExtension());
             clip.start = juce::jmax (0.0, c->getDoubleAttribute ("start", 0.0));
             clip.file = source;
-            clip.fileOffset = offset;
+            clip.fileOffset = 0;
             clip.fileTime = it->second.time;
+            clip.data = it->second.data;
+            clip.sourceStart = offset + trimStart;
+            clip.sourceLength = trimLength;
 
-            if (offset == 0 && length == whole.numSamples)
-            {
-                clip.data = it->second.data;
-            }
-            else
-            {
-                auto part = std::make_shared<AudioData>();
-                part->sampleRate = whole.sampleRate;
-                part->numChannels = whole.numChannels;
-                part->numSamples = length;
-                part->buffer = edit::copyRange (whole, offset, length);
-                part->buildPeaks();
-                clip.data = std::move (part);
-            }
+            const auto shape = [] (int v) { return (FadeShape) juce::jlimit (0, (int) FadeShape::equalPower, v); };
+            clip.fadeIn = juce::jmax (0.0, c->getDoubleAttribute ("fadeIn", 0.0));
+            clip.fadeOut = juce::jmax (0.0, c->getDoubleAttribute ("fadeOut", 0.0));
+            clip.fadeInShape = shape (c->getIntAttribute ("fadeInShape", 0));
+            clip.fadeOutShape = shape (c->getIntAttribute ("fadeOutShape", 0));
+            clip.fadeInAuto = c->getBoolAttribute ("fadeInAuto", false);
+            clip.fadeOutAuto = c->getBoolAttribute ("fadeOutAuto", false);
+            clip.gainDb = (float) juce::jlimit ((double) Clip::minGainDb, (double) Clip::maxGainDb, c->getDoubleAttribute ("gainDb", 0.0));
+            clip.mute = c->getBoolAttribute ("mute", false);
+            clip.locked = c->getBoolAttribute ("locked", false);
             track.clips.push_back (std::move (clip));
         }
 

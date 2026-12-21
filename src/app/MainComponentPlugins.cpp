@@ -5,6 +5,7 @@
 // file's sample rate, on a background thread, and makes it one undoable edit.
 
 #include "app/MainComponent.h"
+#include "app/CommandIDs.h"
 #include "edit/EditOps.h"
 #include "platform/NativeWindow.h"
 #include "ui/PluginPanel.h"
@@ -43,6 +44,16 @@ void MainComponent::menuItemSelected (int menuItemID, int)
         showSettings (3);
     else if (juce::isPositiveAndBelow (menuItemID - pluginMenuBase, menuPlugins.size()))
         showPluginEffect (menuPlugins[menuItemID - pluginMenuBase]);
+    else if (juce::isPositiveAndBelow (menuItemID - recentSessionBase, 10))
+    {
+        juce::RecentlyOpenedFilesList recent;
+        recent.setMaxNumberOfItems (10);
+        recent.restoreFromString (appProperties.getUserSettings()->getValue ("recentSessions"));
+        recent.removeNonExistentFiles();
+        const auto file = recent.getFile (menuItemID - recentSessionBase);
+        if (file.existsAsFile())
+            openSession (file);
+    }
 }
 
 void MainComponent::showPluginEffect (const juce::PluginDescription& description)

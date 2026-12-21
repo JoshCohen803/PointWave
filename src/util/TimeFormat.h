@@ -35,3 +35,28 @@ inline juce::String formatTimeShort (double seconds, int decimals = 1)
     return juce::String (m) + ":" + secText;
 }
 } // namespace pointwave
+
+namespace pointwave
+{
+// Reads a typed time: "83.5", "1:23.5" or "0:01:23.500" (a comma works as the decimal point).
+// Returns a negative number if it isn't a time.
+inline double parseTime (juce::String text)
+{
+    text = text.trim().replaceCharacter (',', '.');
+    if (text.isEmpty())
+        return -1.0;
+    const auto parts = juce::StringArray::fromTokens (text, ":", "");
+    if (parts.size() > 3)
+        return -1.0;
+    double total = 0.0;
+    for (int i = 0; i < parts.size(); ++i)
+    {
+        const auto p = parts[i].trim();
+        if (p.isEmpty() || ! p.containsOnly ("0123456789.") || p.indexOfChar ('.') != p.lastIndexOfChar ('.')
+            || (i < parts.size() - 1 && p.containsChar ('.')))
+            return -1.0;
+        total = total * 60.0 + p.getDoubleValue();
+    }
+    return total;
+}
+} // namespace pointwave

@@ -754,7 +754,7 @@ void MainComponent::requestQuit()
     if (isSessionModified() && ! sessionDiscardConfirmed)
     {
         juce::Component::SafePointer<MainComponent> safeThis (this);
-        const auto name = sessionFile != juce::File() ? sessionFile.getFileNameWithoutExtension() : juce::String ("the multitrack session");
+        const auto name = sessionFile != juce::File() ? sessionFile.getFileNameWithoutExtension() : juce::String ("the multitrack project");
         juce::NativeMessageBox::showForOptionsAsync (
             juce::MessageBoxOptions()
                 .withIconType (juce::MessageBoxIconType::WarningIcon)

@@ -924,10 +924,16 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             menu.addCommandItem (&commands, CommandIDs::fileSave);
             menu.addCommandItem (&commands, CommandIDs::fileSaveAs);
             menu.addSeparator();
-            menu.addCommandItem (&commands, CommandIDs::multitrackSend);
+            menu.addCommandItem (&commands, CommandIDs::fileNewSession);
             menu.addCommandItem (&commands, CommandIDs::fileOpenSession);
-            menu.addCommandItem (&commands, CommandIDs::fileSaveSession);
-            menu.addCommandItem (&commands, CommandIDs::fileSaveSessionAs);
+            addRecentSessionsMenu (menu);
+            if (! multitrack) // in multitrack, Save and Save As above save the project
+            {
+                menu.addCommandItem (&commands, CommandIDs::fileSaveSession);
+                menu.addCommandItem (&commands, CommandIDs::fileSaveSessionAs);
+            }
+            menu.addCommandItem (&commands, CommandIDs::multitrackSend);
+            menu.addCommandItem (&commands, CommandIDs::clipInsertFile);
             menu.addCommandItem (&commands, CommandIDs::fileRender);
             menu.addCommandItem (&commands, CommandIDs::fileExportMixdown);
             menu.addSeparator();
@@ -946,6 +952,15 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             menu.addCommandItem (&commands, CommandIDs::editPaste);
             menu.addCommandItem (&commands, CommandIDs::editDelete);
             menu.addCommandItem (&commands, CommandIDs::editTrim);
+            menu.addSeparator();
+            {
+                juce::PopupMenu clipMenu;
+                for (auto id : { CommandIDs::clipProperties, CommandIDs::clipSplit, CommandIDs::clipTrimStartToCursor,
+                                 CommandIDs::clipTrimEndToCursor, CommandIDs::clipDuplicate, CommandIDs::clipMute,
+                                 CommandIDs::clipLock, CommandIDs::clipNormalize })
+                    clipMenu.addCommandItem (&commands, id);
+                menu.addSubMenu ("Clip", clipMenu, multitrack);
+            }
             menu.addSeparator();
             menu.addCommandItem (&commands, CommandIDs::editApplyEnvelope);
             menu.addCommandItem (&commands, CommandIDs::editClearEnvelope);
@@ -1038,6 +1053,9 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                   CommandIDs::transportGoToStart, CommandIDs::transportGoToEnd, CommandIDs::transportLoop,
                   CommandIDs::viewEnvelope, CommandIDs::editApplyEnvelope, CommandIDs::editClearEnvelope,
                   CommandIDs::fileRender,
+                  CommandIDs::clipSplit, CommandIDs::clipTrimStartToCursor, CommandIDs::clipTrimEndToCursor, CommandIDs::clipProperties,
+                  CommandIDs::clipMute, CommandIDs::clipLock, CommandIDs::clipNormalize, CommandIDs::clipDuplicate, CommandIDs::clipInsertFile,
+                  CommandIDs::fileNewSession,
                   CommandIDs::analyzeLoudness, CommandIDs::helpCheckForUpdates, CommandIDs::helpAbout });
 
     for (size_t i = 0; i < builtInEffects().size(); ++i)
@@ -1065,15 +1083,15 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             break;
 
         case CommandIDs::fileSave:
-            info.setInfo ("Save", "Save the current file", "File", 0);
+            info.setInfo (multitrack ? "Save Project" : "Save", multitrack ? "Save the multitrack project" : "Save the current file", "File", 0);
             info.addDefaultKeypress ('s', ctrl);
-            info.setActive (ready && ! activeDoc()->saving);
+            info.setActive (multitrack ? session.hasClips() : (ready && ! activeDoc()->saving));
             break;
 
         case CommandIDs::fileSaveAs:
-            info.setInfo ("Save As...", "Save the current file under a new name or format", "File", 0);
+            info.setInfo (multitrack ? "Save Project As..." : "Save As...", multitrack ? "Save the project under a new name" : "Save the current file under a new name or format", "File", 0);
             info.addDefaultKeypress ('s', ctrl | juce::ModifierKeys::shiftModifier);
-            info.setActive (ready && ! activeDoc()->saving);
+            info.setActive (multitrack ? session.hasClips() : (ready && ! activeDoc()->saving));
             break;
 
         case CommandIDs::editUndo:
@@ -1113,21 +1131,21 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         }
 
         case CommandIDs::editCut:
-            info.setInfo ("Cut", "Cut the selection to the clipboard", "Edit", 0);
+            info.setInfo ("Cut", "Cut the selection (or the selected clip) to the clipboard", "Edit", 0);
             info.addDefaultKeypress ('x', ctrl);
-            info.setActive (canEdit() && activeDoc()->hasSelection());
+            info.setActive (multitrack ? multitrackView.hasSelectedClip() : (canEdit() && activeDoc()->hasSelection()));
             break;
 
         case CommandIDs::editCopy:
-            info.setInfo ("Copy", "Copy the selection to the clipboard", "Edit", 0);
+            info.setInfo ("Copy", "Copy the selection (or the selected clip) to the clipboard", "Edit", 0);
             info.addDefaultKeypress ('c', ctrl);
-            info.setActive (ready && activeDoc()->hasSelection());
+            info.setActive (multitrack ? multitrackView.hasSelectedClip() : (ready && activeDoc()->hasSelection()));
             break;
 
         case CommandIDs::editPaste:
             info.setInfo ("Paste", "Insert the clipboard at the cursor, or replace the selection", "Edit", 0);
             info.addDefaultKeypress ('v', ctrl);
-            info.setActive (canEdit() && clipboard.has_value());
+            info.setActive (multitrack ? clipClipboard.has_value() : (canEdit() && clipboard.has_value()));
             break;
 
         case CommandIDs::editDelete:
@@ -1264,16 +1282,16 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             break;
 
         case CommandIDs::fileOpenSession:
-            info.setInfo ("Open Session...", "Open a saved multitrack session", "File", 0);
+            info.setInfo ("Open Project...", "Open a saved multitrack project", "File", 0);
             break;
 
         case CommandIDs::fileSaveSession:
-            info.setInfo ("Save Session", "Save the multitrack session", "File", 0);
+            info.setInfo ("Save Project", "Save the multitrack project", "File", 0);
             info.setActive (session.hasClips());
             break;
 
         case CommandIDs::fileSaveSessionAs:
-            info.setInfo ("Save Session As...", "Save the multitrack session under a new name", "File", 0);
+            info.setInfo ("Save Project As...", "Save the multitrack project under a new name", "File", 0);
             info.setActive (session.hasClips());
             break;
 
@@ -1341,6 +1359,69 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setActive (ready);
             break;
 
+        case CommandIDs::clipSplit:
+            info.setInfo ("Split at Cursor", "Split the selected clip (or every clip) at the cursor", "Clip", 0);
+            info.addDefaultKeypress ('s', 0);
+            info.setActive (multitrack && session.hasClips());
+            break;
+
+        case CommandIDs::clipTrimStartToCursor:
+            info.setInfo ("Trim Start to Cursor", "Cut off the selected clip before the cursor", "Clip", 0);
+            info.addDefaultKeypress ('[', 0);
+            info.setActive (multitrack && multitrackView.hasSelectedClip());
+            break;
+
+        case CommandIDs::clipTrimEndToCursor:
+            info.setInfo ("Trim End to Cursor", "Cut off the selected clip after the cursor", "Clip", 0);
+            info.addDefaultKeypress (']', 0);
+            info.setActive (multitrack && multitrackView.hasSelectedClip());
+            break;
+
+        case CommandIDs::clipProperties:
+            info.setInfo ("Clip Properties...", "Position, length, trim, fades and volume of the selected clip", "Clip", 0);
+            info.addDefaultKeypress (juce::KeyPress::F2Key, 0);
+            info.addDefaultKeypress (juce::KeyPress::returnKey, juce::ModifierKeys::altModifier);
+            info.setActive (multitrack && multitrackView.hasSelectedClip());
+            break;
+
+        case CommandIDs::clipMute:
+            info.setInfo ("Mute Clip", "Silence the selected clip", "Clip", 0);
+            info.addDefaultKeypress ('m', juce::ModifierKeys::altModifier);
+            info.setActive (multitrack && multitrackView.hasSelectedClip());
+            info.setTicked (multitrack && multitrackView.hasSelectedClip()
+                            && session.tracks[(size_t) multitrackView.getSelectedClip().track].clips[(size_t) multitrackView.getSelectedClip().clip].mute);
+            break;
+
+        case CommandIDs::clipLock:
+            info.setInfo ("Lock Clip", "Stop the selected clip from being moved or trimmed by mouse", "Clip", 0);
+            info.addDefaultKeypress ('l', juce::ModifierKeys::altModifier);
+            info.setActive (multitrack && multitrackView.hasSelectedClip());
+            info.setTicked (multitrack && multitrackView.hasSelectedClip()
+                            && session.tracks[(size_t) multitrackView.getSelectedClip().track].clips[(size_t) multitrackView.getSelectedClip().clip].locked);
+            break;
+
+        case CommandIDs::clipNormalize:
+            info.setInfo ("Normalize Clip", "Set the clip volume so its loudest peak reaches 0 dBFS", "Clip", 0);
+            info.addDefaultKeypress ('n', ctrl | juce::ModifierKeys::shiftModifier);
+            info.setActive (multitrack && multitrackView.hasSelectedClip());
+            break;
+
+        case CommandIDs::clipDuplicate:
+            info.setInfo ("Duplicate Clip", "Put a copy of the selected clip right after it", "Clip", 0);
+            info.addDefaultKeypress ('d', ctrl);
+            info.setActive (multitrack && multitrackView.hasSelectedClip());
+            break;
+
+        case CommandIDs::clipInsertFile:
+            info.setInfo ("Insert Audio File...", "Add an audio file to the project at the cursor, on the selected track", "File", 0);
+            info.addDefaultKeypress (juce::KeyPress::insertKey, 0);
+            break;
+
+        case CommandIDs::fileNewSession:
+            info.setInfo ("New Project", "Start an empty multitrack project", "File", 0);
+            info.addDefaultKeypress ('n', ctrl);
+            break;
+
         case CommandIDs::helpCheckForUpdates:
             info.setInfo ("Check for Updates...", "Check GitHub for a newer version", "Help", 0);
             break;
@@ -1370,13 +1451,35 @@ bool MainComponent::perform (const InvocationInfo& invocation)
     {
         case CommandIDs::fileOpen:              showOpenDialog(); return true;
         case CommandIDs::fileClose:             closeActive(); return true;
-        case CommandIDs::fileSave:              save (activeDocPtr()); return true;
-        case CommandIDs::fileSaveAs:            saveAs (activeDocPtr()); return true;
+        case CommandIDs::fileSave:              if (multitrack) saveSession (false); else save (activeDocPtr()); return true;
+        case CommandIDs::fileSaveAs:            if (multitrack) saveSession (true); else saveAs (activeDocPtr()); return true;
         case CommandIDs::editUndo:              if (multitrack) undoSession(); else undo(); return true;
         case CommandIDs::editRedo:              if (multitrack) redoSession(); else redo(); return true;
-        case CommandIDs::editCut:               cutSelection(); return true;
-        case CommandIDs::editCopy:              copySelection(); return true;
-        case CommandIDs::editPaste:             paste(); return true;
+        case CommandIDs::editCut:               if (multitrack) copySelectedClip (true); else cutSelection(); return true;
+        case CommandIDs::editCopy:              if (multitrack) copySelectedClip (false); else copySelection(); return true;
+        case CommandIDs::editPaste:             if (multitrack) pasteClip(); else paste(); return true;
+        case CommandIDs::clipSplit:             splitClipsAt (multitrackView.getCursor()); return true;
+        case CommandIDs::clipTrimStartToCursor: trimSelectedClipToCursor (true); return true;
+        case CommandIDs::clipTrimEndToCursor:   trimSelectedClipToCursor (false); return true;
+        case CommandIDs::clipProperties:        showClipProperties(); return true;
+        case CommandIDs::clipDuplicate:         duplicateSelectedClip(); return true;
+        case CommandIDs::clipInsertFile:        insertFileAtCursor(); return true;
+        case CommandIDs::fileNewSession:        newSession(); return true;
+        case CommandIDs::clipMute:
+            if (auto* c = selectedClip())
+                editSelectedClip (c->mute ? "Unmute Clip" : "Mute Clip", [] (Clip& clip) { clip.mute = ! clip.mute; });
+            return true;
+        case CommandIDs::clipLock:
+            if (auto* c = selectedClip())
+                editSelectedClip (c->locked ? "Unlock Clip" : "Lock Clip", [] (Clip& clip) { clip.locked = ! clip.locked; });
+            return true;
+        case CommandIDs::clipNormalize:
+            editSelectedClip ("Normalize Clip", [] (Clip& clip)
+            {
+                if (const auto peak = clipPeak (clip); peak > 0.0f)
+                    clip.gainDb = (float) juce::jlimit ((double) Clip::minGainDb, (double) Clip::maxGainDb, -20.0 * std::log10 ((double) peak));
+            });
+            return true;
         case CommandIDs::editDelete:            if (multitrack) deleteSelectedClip(); else deleteSelection(); return true;
         case CommandIDs::editTrim:              trimToSelection(); return true;
         case CommandIDs::viewEnvelope:
@@ -1414,7 +1517,7 @@ bool MainComponent::perform (const InvocationInfo& invocation)
         case CommandIDs::fileOpenSession:
         {
             const auto lastFolder = appProperties.getUserSettings()->getValue ("lastFolder");
-            chooser = std::make_unique<juce::FileChooser> ("Open multitrack session",
+            chooser = std::make_unique<juce::FileChooser> ("Open project",
                                                            lastFolder.isNotEmpty() ? juce::File (lastFolder) : juce::File::getSpecialLocation (juce::File::userMusicDirectory),
                                                            "*" + juce::String (sessionExtension));
             chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,

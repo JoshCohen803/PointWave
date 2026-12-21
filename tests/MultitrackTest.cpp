@@ -163,8 +163,8 @@ int runMultitrackTests()
                    "track settings survive");
             check (t[0].clips.size() == 1 && t[0].clips[0].data->numSamples == 44100 && std::abs (t[0].clips[0].start - 1.0) < 1e-9,
                    "whole-file clip and its position survive");
-            check (t[1].clips.size() == 1 && t[1].clips[0].data->numSamples == 1000
-                       && near (t[1].clips[0].data->buffer.getSample (0, 0), ramp->buffer.getSample (0, 22050)),
+            check (t[1].clips.size() == 1 && t[1].clips[0].playSamples() == 1000 && t[1].clips[0].sourceStart == 22050
+                       && near (t[1].clips[0].data->buffer.getSample (0, (int) t[1].clips[0].sourceStart), ramp->buffer.getSample (0, 22050)),
                    "part of a file comes back from the right offset");
             check (t[2].clips.size() == 1 && t[2].clips[0].data->sampleRate == 48000.0 && t[2].clips[0].data->numChannels == 2
                        && near (t[2].clips[0].data->buffer.getSample (1, 100), 0.125f),
@@ -178,6 +178,134 @@ int runMultitrackTests()
         check (partial.error.isEmpty() && partial.missing.size() == 1 && partial.session.tracks.size() == 3
                    && partial.session.tracks[0].clips.empty(),
                "missing audio file reported, the rest still opens");
+        dir.deleteRecursively();
+    }
+
+    {
+        // Clip editing: trim, fades, clip volume, mute, split, auto crossfade.
+        std::cout << "Clip editing\n";
+        auto ramp = std::make_shared<AudioData>();
+        ramp->sampleRate = 44100.0;
+        ramp->numChannels = 1;
+        ramp->numSamples = 88200;
+        ramp->buffer.setSize (1, 88200);
+        for (int i = 0; i < 88200; ++i)
+            ramp->buffer.setSample (0, i, (float) i / 88200.0f);
+        ramp->buildPeaks();
+
+        Session s;
+        s.sampleRate = 44100.0;
+        s.tracks.push_back (track (ramp, 1.0));
+        auto& clip = s.tracks[0].clips[0];
+
+        trimClipStart (clip, 1.5);
+        check (std::abs (clip.start - 1.5) < 1e-9 && clip.sourceStart == 22050 && clip.playSamples() == 66150,
+               "trimming the start moves it and skips the audio before");
+        trimClipEnd (clip, 2.5);
+        check (clip.playSamples() == 44100 && std::abs (clip.end() - 2.5) < 1e-9, "trimming the end shortens it");
+        trimClipEnd (clip, 10.0);
+        check (clip.playSamples() == 66150, "the end can't go past the audio it has");
+        trimClipStart (clip, 0.0);
+        check (clip.sourceStart == 0 && std::abs (clip.start - 1.0) < 1e-9, "the start can be pulled back out to the file's start");
+        trimClipStart (clip, 1.5);
+        trimClipEnd (clip, 2.5);
+
+        auto mix = renderMixdown (s);
+        // Timeline 2.0 s is 0.5 s into the trimmed clip, i.e. source sample 22050 + 22050.
+        check (near (mix->buffer.getSample (0, 88200), 44100.0f / 88200.0f), "the mix plays the trimmed part at the right place");
+        check (near (mix->buffer.getSample (0, 22050), 0.0f), "silence where the trimmed-off part was");
+
+        clip.gainDb = -6.0206f;
+        mix = renderMixdown (s);
+        check (near (mix->buffer.getSample (0, 88200), 0.25f), "clip volume -6 dB halves it");
+        clip.gainDb = 0.0f;
+
+        clip.fadeIn = 0.5;   // over 1.5 .. 2.0 s
+        clip.fadeOut = 0.25; // over 2.25 .. 2.5 s
+        mix = renderMixdown (s);
+        const auto at = [&] (double seconds) { return mix->buffer.getSample (0, (int) std::llround (seconds * 44100.0)); };
+        const auto raw = [&] (double seconds) { return ramp->buffer.getSample (0, (int) std::llround ((seconds - 1.0) * 44100.0)); };
+        check (near (at (1.5), 0.0f), "fade-in starts silent");
+        check (near (at (1.75), raw (1.75) * 0.5f), "linear fade-in is at half way through");
+        check (near (at (2.1), raw (2.1)), "full level between the fades");
+        check (near (at (2.375), raw (2.375) * 0.5f), "fade-out is at half way through");
+
+        clip.fadeInShape = FadeShape::equalPower;
+        mix = renderMixdown (s);
+        check (std::abs (at (1.75) - raw (1.75) * std::sin (juce::MathConstants<float>::pi * 0.25f)) < 1.0e-3f, "equal-power fade-in curve");
+        clip.fadeIn = clip.fadeOut = 0.0;
+
+        clip.mute = true;
+        mix = renderMixdown (s);
+        check (near (at (2.0), 0.0f), "muted clip is silent");
+        clip.mute = false;
+
+        // Split: two clips that together play exactly what the one did.
+        const auto before = renderMixdown (s);
+        const int right = splitClip (s.tracks[0], 0, 2.0);
+        check (right == 1 && s.tracks[0].clips.size() == 2, "split makes two clips");
+        if (s.tracks[0].clips.size() == 2)
+        {
+            const auto& a = s.tracks[0].clips[0];
+            const auto& b = s.tracks[0].clips[1];
+            check (std::abs (a.end() - 2.0) < 1e-9 && std::abs (b.start - 2.0) < 1e-9 && b.sourceStart == a.sourceStart + a.playSamples(),
+                   "the parts meet at the split");
+            mix = renderMixdown (s);
+            float worst = 0.0f;
+            for (int i = 0; i < (int) before->numSamples; ++i)
+                worst = juce::jmax (worst, std::abs (mix->buffer.getSample (0, i) - before->buffer.getSample (0, i)));
+            check (worst < 1.0e-4f, "split clips sound the same as the whole (max diff " + juce::String (worst) + ")");
+        }
+        check (splitClip (s.tracks[0], 0, 0.5) < 0, "splitting outside the clip does nothing");
+
+        // Overlap makes a crossfade; moving apart removes it again.
+        auto& clips = s.tracks[0].clips;
+        clips[1].start = 1.8; // overlaps the first clip (ends at 2.0) by 0.2 s
+        sortClips (s.tracks[0]);
+        updateAutoCrossfades (s.tracks[0]);
+        check (std::abs (clips[0].fadeOut - 0.2) < 1e-9 && std::abs (clips[1].fadeIn - 0.2) < 1e-9 && clips[0].fadeOutAuto && clips[1].fadeInAuto,
+               "overlapping clips crossfade over the overlap");
+        clips[1].start = 3.0;
+        updateAutoCrossfades (s.tracks[0]);
+        check (clips[0].fadeOut == 0.0 && clips[1].fadeIn == 0.0, "the crossfade goes when the overlap does");
+        clips[1].fadeIn = 0.1; // by hand
+        clips[1].start = 2.5;
+        updateAutoCrossfades (s.tracks[0]);
+        check (std::abs (clips[1].fadeIn - 0.1) < 1e-9 && ! clips[1].fadeInAuto, "fades set by hand are left alone");
+
+        // Saved and reopened with the new settings.
+        const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("PointWaveClipTest");
+        dir.deleteRecursively();
+        dir.createDirectory();
+        clips[0].fadeIn = 0.125;
+        clips[0].fadeInShape = FadeShape::sCurve;
+        clips[0].gainDb = -4.5f;
+        clips[0].locked = true;
+        clips[1].mute = true;
+        const auto file = dir.getChildFile ("Clips.pwsession");
+        check (saveSessionFile (s, file).isEmpty(), "project with edited clips saved");
+        auto loaded = loadSessionFile (file, [] { return false; });
+        if (loaded.session.tracks.size() == 1 && loaded.session.tracks[0].clips.size() == 2)
+        {
+            const auto& a = loaded.session.tracks[0].clips[0];
+            const auto& b = loaded.session.tracks[0].clips[1];
+            check (a.sourceStart == clips[0].sourceStart && a.playSamples() == clips[0].playSamples()
+                       && b.sourceStart == clips[1].sourceStart && b.playSamples() == clips[1].playSamples(),
+                   "trims survive");
+            check (std::abs (a.fadeIn - 0.125) < 1e-9 && a.fadeInShape == FadeShape::sCurve && std::abs (a.gainDb + 4.5f) < 1e-4f && a.locked && b.mute
+                       && std::abs (b.fadeIn - 0.1) < 1e-9,
+                   "fades, volume, lock and mute survive");
+            check (a.data == b.data, "both parts share one copy of the audio");
+            float worst = 0.0f;
+            auto m1 = renderMixdown (s), m2 = renderMixdown (loaded.session);
+            for (int i = 0; i < (int) juce::jmin (m1->numSamples, m2->numSamples); ++i)
+                worst = juce::jmax (worst, std::abs (m1->buffer.getSample (0, i) - m2->buffer.getSample (0, i)));
+            check (m1->numSamples == m2->numSamples && worst < 1.0e-5f, "reopened project sounds the same");
+        }
+        else
+        {
+            check (false, "project with edited clips reopened");
+        }
         dir.deleteRecursively();
     }
 

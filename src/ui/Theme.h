@@ -2,10 +2,10 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
-// PointWave's look: dark-first, soft rounded surfaces, one violet accent, and a
-// cyan-teal waveform on deep "studio glass" cards. Every colour switches between the dark
-// and light palette (setDark); components read them at paint time, so a repaint is all a
-// theme switch needs.
+// PointWave's look: neutral studio grays (dark) or light grays, The Point's logo blue as
+// the accent and its red for the cursor, and a blue waveform on deep navy cards. Every colour
+// switches between the dark and light palette (setDark); components read them at paint time,
+// so a repaint is all a theme switch needs. Text is never smaller than minFontSize.
 namespace pointwave::theme
 {
 inline juce::Colour windowBg, panelBg, controlBg, menuBg, border, text, textDim, icon, iconDisabled,
@@ -32,89 +32,91 @@ inline void setDark (bool dark)
 
     if (dark)
     {
-        windowBg     = C (0xff101217);   // app chrome
-        panelBg      = C (0xff171a21);   // side panels, cards
-        controlBg    = C (0xff20242d);   // buttons, fields
-        menuBg       = C (0xff1c1f27);
-        border       = C (0xff2a2f3a);
-        text         = C (0xffe9ebf1);
-        textDim      = C (0xff8b92a3);
-        icon         = C (0xffd5d9e3);
-        iconDisabled = C (0xff4c5262);
-        hover        = C (0xff272c37);
-        pressed      = C (0xff313745);
-        accent       = C (0xff7c6cff);
+        // Neutral studio grays (not black) so panels separate clearly, with The Point's
+        // blue as the accent and its red for the cursor and record.
+        windowBg     = C (0xff2b2d31);   // app chrome
+        panelBg      = C (0xff36393e);   // side panels, cards
+        controlBg    = C (0xff44484e);   // buttons, fields
+        menuBg       = C (0xff3a3d42);
+        border       = C (0xff565a61);
+        text         = C (0xfff4f5f7);
+        textDim      = C (0xffc4c8ce);   // secondary text: still easy to read
+        icon         = C (0xffeceef1);
+        iconDisabled = C (0xff7a7f87);
+        hover        = C (0xff4c5057);
+        pressed      = C (0xff575c64);
+        accent       = C (0xff2f74c9);   // logo blue, brightened for gray
         accentText   = C (0xffffffff);
-        toggledBg    = C (0xff2c2754);
-        toggledEdge  = C (0xff7c6cff);
-        rowSelected  = C (0xff242036);
-        error        = C (0xffff6b6b);
-        scrollThumb  = C (0xff3a4050);
-        infoBarFill  = C (0xff2a2418);
-        infoBarEdge  = C (0xff4a3d1f);
-        infoGlyph    = C (0xfff5b544);
+        toggledBg    = C (0xff2a4a6e);
+        toggledEdge  = C (0xff4a90e2);
+        rowSelected  = C (0xff2f5279);
+        error        = C (0xffff6b6f);
+        scrollThumb  = C (0xff6a6f77);
+        infoBarFill  = C (0xff4a4026);
+        infoBarEdge  = C (0xff7a6630);
+        infoGlyph    = C (0xffffc04d);
 
-        waveBg       = C (0xff0b0d12);
-        waveBgSel    = C (0xff1d1a38);
-        wave         = C (0xff1fb6c9);   // outer edge of the waveform
-        waveCore     = C (0xff6ff0d6);   // centre of the waveform
-        waveSel      = C (0xff9d8cff);
-        waveSelCore  = C (0xffe2dcff);
-        overviewBg   = C (0xff0f1218);
+        waveBg       = C (0xff1c2836);   // deep navy card: the waveform stands out
+        waveBgSel    = C (0xff35577f);   // selection: clearly lighter blue
+        wave         = C (0xff4aa3f0);   // outer edge of the waveform
+        waveCore     = C (0xffa8d5ff);   // centre of the waveform
+        waveSel      = C (0xffe6f1ff);
+        waveSelCore  = C (0xffffffff);
+        overviewBg   = C (0xff223142);
         playhead     = C (0xffffffff);
-        cursor       = C (0xffb3a8ff);
-        grid         = C (0x0fffffff);
-        gridStrong   = C (0x24ffffff);
+        cursor       = C (0xffff5a5f);   // logo red
+        grid         = C (0x1fffffff);
+        gridStrong   = C (0x47ffffff);
 
-        lcdBg        = C (0xff0b0d12);
-        lcdText      = C (0xffeef0f6);
-        lcdLabel     = C (0xff6d7486);
+        lcdBg        = C (0xff1c2836);
+        lcdText      = C (0xffffffff);
+        lcdLabel     = C (0xffaebccc);
 
-        meterTrack   = C (0xff1d2129);
+        meterTrack   = C (0xff26282c);
         playingDot   = C (0xff3ddc84);
         envelope     = C (0xffffc14d);
     }
     else
     {
-        windowBg     = C (0xffeef0f4);
-        panelBg      = C (0xfffbfbfd);
+        windowBg     = C (0xffe3e5e8);
+        panelBg      = C (0xfff7f8f9);
         controlBg    = C (0xffffffff);
         menuBg       = C (0xffffffff);
-        border       = C (0xffdde0e8);
-        text         = C (0xff1a1d24);
-        textDim      = C (0xff697080);
-        icon         = C (0xff323744);
-        iconDisabled = C (0xffb6bac5);
-        hover        = C (0xffe8eaf1);
-        pressed      = C (0xffdcdfe8);
-        accent       = C (0xff5f4cf0);
+        border       = C (0xffc3c7cd);
+        text         = C (0xff15181d);
+        textDim      = C (0xff4a505a);
+        icon         = C (0xff2a2e36);
+        iconDisabled = C (0xffa9aeb6);
+        hover        = C (0xffe6ebf2);
+        pressed      = C (0xffd5dce6);
+        accent       = C (0xff1e5ba8);   // logo blue
         accentText   = C (0xffffffff);
-        toggledBg    = C (0xffe9e6ff);
-        toggledEdge  = C (0xff5f4cf0);
-        rowSelected  = C (0xffeceaff);
-        error        = C (0xffd64545);
-        scrollThumb  = C (0xffc5c9d3);
-        infoBarFill  = C (0xfffff6dc);
-        infoBarEdge  = C (0xffefdca4);
-        infoGlyph    = C (0xffa86a00);
+        toggledBg    = C (0xffd8e5f6);
+        toggledEdge  = C (0xff1e5ba8);
+        rowSelected  = C (0xffd8e5f6);
+        error        = C (0xffc8202e);   // logo red
+        scrollThumb  = C (0xffb2b7bf);
+        infoBarFill  = C (0xfffff3d1);
+        infoBarEdge  = C (0xffe6cf8a);
+        infoGlyph    = C (0xff9a6200);
 
         waveBg       = C (0xffffffff);
-        waveBgSel    = C (0xffece9ff);
-        wave         = C (0xff0b8fb0);
-        waveCore     = C (0xff12b8a6);
-        waveSel      = C (0xff5f4cf0);
-        waveSelCore  = C (0xff8f80ff);
-        overviewBg   = C (0xfff5f6fa);
-        playhead     = C (0xff1a1d24);
-        cursor       = C (0xff5f4cf0);
-        grid         = C (0x0d000000);
-        gridStrong   = C (0x1f000000);
+        waveBgSel    = C (0xffcfe0f5);
+        wave         = C (0xff1e5ba8);
+        waveCore     = C (0xff3f86d8);
+        waveSel      = C (0xff0c2f5c);
+        waveSelCore  = C (0xff17467f);
+        overviewBg   = C (0xffeef1f5);
+        playhead     = C (0xff15181d);
+        cursor       = C (0xffc8202e);
+        grid         = C (0x14000000);
+        gridStrong   = C (0x33000000);
 
-        lcdBg        = C (0xffffffff);
-        lcdText      = C (0xff1a1d24);
-        lcdLabel     = C (0xff8a90a0);
+        lcdBg        = C (0xff1c2836);   // the time readout stays a dark "display" in both themes
+        lcdText      = C (0xffffffff);
+        lcdLabel     = C (0xffaebccc);
 
-        meterTrack   = C (0xffe6e8ee);
+        meterTrack   = C (0xffdde0e5);
         playingDot   = C (0xff1fae5c);
         envelope     = C (0xffd98200);
     }
@@ -141,17 +143,21 @@ inline juce::ColourGradient waveGradient (float centreY, float halfHeight, bool 
 // A distinct colour per multitrack track, cycling.
 inline juce::Colour trackColour (int index)
 {
-    static const juce::uint32 colours[] = { 0xff7c6cff, 0xff1fb6c9, 0xfff0a03c, 0xffef5d8f, 0xff3cc47c, 0xff5b9cf5 };
+    static const juce::uint32 colours[] = { 0xff4a9fea, 0xfff0a03c, 0xff2fbfa8, 0xffa58bff, 0xff5cc46a, 0xffe5484d };
     return juce::Colour (colours[(size_t) juce::jmax (0, index) % std::size (colours)]);
 }
 
+inline constexpr float minFontSize = 12.5f;   // smallest text anywhere, for everyday readability
+
 inline juce::Font uiFont (float size = 14.0f, bool bold = false)
 {
+    size = juce::jmax (minFontSize, size);
     return juce::FontOptions ("Segoe UI", size, bold ? juce::Font::bold : juce::Font::plain);
 }
 
 inline juce::Font semiboldFont (float size)
 {
+    size = juce::jmax (minFontSize, size);
     return juce::FontOptions ("Segoe UI Semibold", size, juce::Font::plain);
 }
 

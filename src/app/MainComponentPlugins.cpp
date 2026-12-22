@@ -146,7 +146,7 @@ void MainComponent::showPluginEffect (const juce::PluginDescription& description
     if (auto* w = effectWindow.getComponent())
     {
         if (auto* peer = w->getPeer())
-            platform::setDarkTitleBar (peer->getNativeHandle(), theme::isDark());
+            platform::setDarkTitleBar (peer->getNativeHandle(), theme::isDark(), theme::windowBg.getARGB());
 
         juce::ModalComponentManager::getInstance()->attachCallback (w, juce::ModalCallbackFunction::create ([safeThis] (int)
         {

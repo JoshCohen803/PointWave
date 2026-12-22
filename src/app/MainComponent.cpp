@@ -868,7 +868,7 @@ void MainComponent::setDarkTheme (bool dark)
         if (auto* resizable = dynamic_cast<juce::ResizableWindow*> (window))
             resizable->setBackgroundColour (theme::windowBg);
         if (auto* peer = window->getPeer())
-            platform::setDarkTitleBar (peer->getNativeHandle(), dark);
+            platform::setDarkTitleBar (peer->getNativeHandle(), dark, theme::windowBg.getARGB());
         window->sendLookAndFeelChange();
         window->repaint();
     }

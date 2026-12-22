@@ -296,7 +296,7 @@ public:
         options.escapeKeyTriggersCloseButton = true;
         if (auto* window = options.launchAsync())
             if (auto* peer = window->getPeer())
-                platform::setDarkTitleBar (peer->getNativeHandle(), theme::isDark());
+                platform::setDarkTitleBar (peer->getNativeHandle(), theme::isDark(), theme::windowBg.getARGB());
     }
 
 private:

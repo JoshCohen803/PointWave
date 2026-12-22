@@ -25,7 +25,7 @@ MainWindow::MainWindow (const juce::String& name)
     setVisible (true);
 
     if (auto* peer = getPeer())
-        platform::setDarkTitleBar (peer->getNativeHandle(), theme::isDark());
+        platform::setDarkTitleBar (peer->getNativeHandle(), theme::isDark(), theme::windowBg.getARGB());
 }
 
 MainWindow::~MainWindow()

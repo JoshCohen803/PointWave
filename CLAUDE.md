@@ -30,13 +30,13 @@ The plan to production (PointWave 7.0, target 9 Mar 2027) is in **docs/ROADMAP.m
 ## Look and feel
 PointWave has its own design, not ocenaudio's or Reaper's (Josh's request, 2026-12-15: "more modern... its own distinct UI").
 - Dark-first with a light theme. The classic menu bar (File, Edit, View, Controls, Effects, Generate, Analyze, Help) stays.
-- Rounded cards (radius 5/8/12) on a near-black window; Segoe UI with larger type (14 px body); roomy spacing.
-- Violet accent (#7C6CFF dark, #5F4CF0 light). The waveform is a cyan-teal gradient (#1FB6C9 edges, #6FF0D6 core); the selection turns lavender.
+- Rounded cards (radius 5/8/12) on a neutral gray window (#2B2D31, panels #36393E; Josh 2026-12-21: "use a gray rather than black", readable for everyday use). Segoe UI, 14 px body, nothing under 12.5 px (`theme::minFontSize`); secondary text stays bright (#C4C8CE); roomy spacing.
+- Colours from The Point's logo: blue accent (#2F74C9 dark, #1E5BA8 light) and red for the cursor and record (#FF5A5F dark, #C8202E light). The waveform is light blue (#4AA3F0 edges, #A8D5FF core) on a deep navy card (#1C2836); the selection is a lighter blue band with a white waveform.
 - Toolbar: line icons; a transport capsule with a large round Play button; a time readout card (position, remaining, selection); a segmented Waveform/Spectrogram/Multitrack switch.
 - Multitrack tracks each get their own colour (`theme::trackColour`).
 - Settings > Appearance > Interface size (100–150%) uses the global scale factor.
 - All colours and sizes live in `src/ui/Theme.h`. Standard widgets are drawn by `src/ui/PointWaveLookAndFeel.h`.
-- App icon: `resources/icon.png` and `icon.ico` (a violet-to-teal tile with white waveform bars), made by `resources/make-icon.ps1` and `make-ico.ps1`.
+- App icon: `resources/icon.png` and `icon.ico` (a logo-blue-to-navy tile with white waveform bars, the tallest one logo red), made by `resources/make-icon.ps1` and `make-ico.ps1`.
 
 ## Priorities
 - Playback must never glitch: keep the audio thread lock-free and do no allocation or file I/O on it.

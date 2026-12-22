@@ -80,7 +80,7 @@ private:
         g.setFont (font);
         const auto dimWidth = juce::GlyphArrangement::getStringWidth (font, dimPart);
         auto r = area.toFloat();
-        g.setColour (colour.withMultipliedAlpha (0.32f));
+        g.setColour (colour.withMultipliedAlpha (0.55f));
         g.drawText (dimPart, r.removeFromLeft (dimWidth), juce::Justification::centredLeft, false);
         g.setColour (colour);
         g.drawText (brightPart, r, juce::Justification::centredLeft, false);

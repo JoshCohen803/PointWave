@@ -281,7 +281,11 @@ public:
         if (text.endsWith ("+ +"))
             parts.add ("+");
         for (auto& p : parts)
+        {
+            if (p.startsWithIgnoreCase ("cursor "))   // "cursor up" -> "Up"
+                p = p.fromFirstOccurrenceOf (" ", false, false);
             p = p.length() > 1 ? p.substring (0, 1).toUpperCase() + p.substring (1) : p.toUpperCase();
+        }
         return parts.joinIntoString ("+");
     }
 

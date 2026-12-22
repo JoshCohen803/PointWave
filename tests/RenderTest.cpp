@@ -111,6 +111,20 @@ int runRenderTests()
         check (error.isEmpty() && d.length == 96000, "FLAC 24-bit writes (" + error + ", " + juce::String (d.length) + " samples)");
     }
 
+    for (auto format : { RenderSettings::Format::wav, RenderSettings::Format::mp3 })
+    {
+        // A 1 kHz sine at 0.5 peak is about -9 LUFS; -16 LUFS brings it down by about 7 dB.
+        RenderSettings s;
+        s.format = format;
+        s.loudness = -16.0f;
+        const auto f = dir.getChildFile (format == RenderSettings::Format::mp3 ? "loud.mp3" : "loud.wav");
+        const auto error = renderToFile (*source, s, f, progress, never);
+        const auto d = decode (f);
+        check (error.isEmpty() && d.peak > 0.15f && d.peak < 0.35f,
+               juce::String (format == RenderSettings::Format::mp3 ? "MP3" : "WAV") + " with -16 LUFS loudness (" + error + ", peak "
+                   + juce::String (d.peak, 3) + ")");
+    }
+
     {
         // WO Automation: 16-bit 44.1 kHz stereo WAV laid out RIFF, fmt (18), scot (424), data, as Audition writes it.
         RenderSettings s;

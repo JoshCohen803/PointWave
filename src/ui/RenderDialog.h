@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio/Render.h"
+#include "audio/RenderPresets.h"
 #include "ui/Theme.h"
 
 #include <tuple>
@@ -20,6 +21,9 @@ public:
         juce::String defaultName;      // without extension
         juce::File folder;
         RenderSettings settings;       // settings.scot: the tags to start from
+        std::vector<RenderPreset> presets;
+        int presetIndex = -1;          // start from this preset (File > Render Preset: ...)
+        std::function<void (const std::vector<RenderPreset>&)> onPresetsChanged;
     };
 
     RenderDialog (Request r, std::function<void (RenderSettings, juce::File)> onRenderChosen)
@@ -65,6 +69,26 @@ public:
         startDate.setTooltip ("First day it may play (MM/DD/YYYY)");
         endDate.setTooltip ("Last day it may play (MM/DD/YYYY). Leave blank to run with no end date.");
 
+        static constexpr float levels[] = { 0.0f, -16.0f, -14.0f, -23.0f, -24.0f };
+        loudness.addItem ("Leave the level as it is", 1);
+        loudness.addItem ("-16 LUFS  (radio, podcasts)", 2);
+        loudness.addItem ("-14 LUFS  (streaming)", 3);
+        loudness.addItem ("-23 LUFS  (EBU R128)", 4);
+        loudness.addItem ("-24 LUFS  (ATSC A/85)", 5);
+        loudness.onChange = [this] { settings.loudness = levels[juce::jmax (0, loudness.getSelectedItemIndex())]; };
+        addAndMakeVisible (loudness);
+        loudness.setTooltip ("Normalise the render to this loudness, with true peaks kept under -1 dBTP");
+
+        preset.onChange = [this] { if (preset.getSelectedId() > 1) applyPreset (preset.getSelectedId() - 2); };
+        addAndMakeVisible (preset);
+        savePreset.onClick = [this] { askPresetName(); };
+        savePreset.setTooltip ("Save these settings and the folder as a preset; each preset can go on a key (Help > Keyboard Shortcuts)");
+        addAndMakeVisible (savePreset);
+        deletePreset.onClick = [this] { removePreset(); };
+        deletePreset.setTooltip ("Delete the chosen preset");
+        addAndMakeVisible (deletePreset);
+        refreshPresets();
+
         browse.onClick = [this] { chooseFile(); };
         addAndMakeVisible (browse);
 
@@ -78,6 +102,12 @@ public:
          : settings.format == RenderSettings::Format::woAutomation ? wo : wav)
             .setToggleState (true, juce::dontSendNotification);
         setFormat (settings.format);
+        showLoudness();
+        if (juce::isPositiveAndBelow (request.presetIndex, (int) request.presets.size()))
+        {
+            preset.setSelectedId (request.presetIndex + 2, juce::dontSendNotification);
+            applyPreset (request.presetIndex);
+        }
     }
 
     static void show (Request request, juce::Component* parent, std::function<void (RenderSettings, juce::File)> onRender)
@@ -105,7 +135,7 @@ public:
         g.setFont (theme::uiFont (13.5f));
         g.drawText (request.sourceDetail, r.removeFromTop (20), juce::Justification::centredLeft, true);
 
-        std::vector<std::pair<juce::Rectangle<int>, const char*>> labels { { formatLabel, "Format" }, { qualityLabel, "Quality" },
+        std::vector<std::pair<juce::Rectangle<int>, const char*>> labels { { presetLabel, "Preset" }, { loudnessLabel, "Loudness" }, { formatLabel, "Format" }, { qualityLabel, "Quality" },
                                                                            { rateLabel, "Sample rate" }, { nameLabel, "File name" } };
         if (isWo())
             labels.insert (labels.end(), { { titleLabel, "Title" }, { artistLabel, "Artist" }, { datesLabel, "Plays from" } });
@@ -161,6 +191,13 @@ public:
             return line;
         };
 
+        auto p = row (presetLabel);
+        deletePreset.setBounds (p.removeFromRight (80));
+        p.removeFromRight (8);
+        savePreset.setBounds (p.removeFromRight (130));
+        p.removeFromRight (8);
+        preset.setBounds (p);
+
         auto f = row (formatLabel).removeFromLeft (420);
         const int w = f.getWidth() / 4;
         wav.setBounds (f.removeFromLeft (w - 10));
@@ -169,6 +206,7 @@ public:
         wo.setBounds (f);
         quality.setBounds (row (qualityLabel).removeFromLeft (300));
         rate.setBounds (row (rateLabel).removeFromLeft (300));
+        loudness.setBounds (row (loudnessLabel).removeFromLeft (300));
         auto n = row (nameLabel);
         browse.setBounds (n.removeFromRight (96));
         n.removeFromRight (8);
@@ -203,6 +241,92 @@ private:
     }
 
     bool isWo() const { return settings.format == RenderSettings::Format::woAutomation; }
+
+    void showLoudness()
+    {
+        const auto l = settings.loudness;
+        loudness.setSelectedId (l == -16.0f ? 2 : l == -14.0f ? 3 : l == -23.0f ? 4 : l == -24.0f ? 5 : 1, juce::dontSendNotification);
+        if (l < 0.0f && loudness.getSelectedId() == 1)
+        {
+            loudness.addItem (juce::String (l, 1) + " LUFS", 6);
+            loudness.setSelectedId (6, juce::dontSendNotification);
+        }
+    }
+
+    void refreshPresets (int select = 1)
+    {
+        preset.clear (juce::dontSendNotification);
+        preset.addItem ("No preset", 1);
+        for (int i = 0; i < (int) request.presets.size(); ++i)
+            preset.addItem (request.presets[(size_t) i].name, i + 2);
+        preset.setSelectedId (select, juce::dontSendNotification);
+        deletePreset.setEnabled (select > 1);
+    }
+
+    void applyPreset (int index)
+    {
+        if (! juce::isPositiveAndBelow (index, (int) request.presets.size()))
+            return;
+        const auto& p = request.presets[(size_t) index];
+        const auto tags = settings.scot;
+        settings = p.settings;
+        settings.scot = tags;
+        for (auto [button, f] : { std::pair { &wav, RenderSettings::Format::wav }, std::pair { &flac, RenderSettings::Format::flac },
+                                  std::pair { &mp3, RenderSettings::Format::mp3 }, std::pair { &wo, RenderSettings::Format::woAutomation } })
+            button->setToggleState (settings.format == f, juce::dontSendNotification);
+        setFormat (settings.format);
+        showLoudness();
+        if (p.folder.isDirectory())
+            request.folder = p.folder;
+        deletePreset.setEnabled (true);
+        repaint();
+    }
+
+    void askPresetName()
+    {
+        auto* window = new juce::AlertWindow ("Save Render Preset", "Name this preset (for example \"Spot :30\" or \"FullShow\"). "
+                                              "It keeps the format, quality, loudness and folder.", juce::MessageBoxIconType::NoIcon, this);
+        window->addTextEditor ("name", preset.getSelectedId() > 1 ? preset.getText() : juce::String());
+        window->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        juce::Component::SafePointer<RenderDialog> safe (this);
+        window->enterModalState (true, juce::ModalCallbackFunction::create ([safe, window] (int result)
+        {
+            auto* self = safe.getComponent();
+            const auto name = window->getTextEditorContents ("name").trim();
+            if (self == nullptr || result != 1 || name.isEmpty())
+                return;
+            auto settingsToSave = self->settings;
+            settingsToSave.scot = {};
+            RenderPreset p { name, settingsToSave, self->request.folder };
+            auto& list = self->request.presets;
+            auto existing = std::find_if (list.begin(), list.end(), [&] (const RenderPreset& q) { return q.name.equalsIgnoreCase (name); });
+            int index = (int) (existing - list.begin());
+            if (existing != list.end())
+                *existing = p;
+            else
+                list.push_back (p);
+            if (self->request.onPresetsChanged)
+                self->request.onPresetsChanged (list);
+            self->refreshPresets (index + 2);
+        }), true);
+        if (auto* editor = window->getTextEditor ("name"))
+        {
+            editor->grabKeyboardFocus();
+            editor->selectAll();
+        }
+    }
+
+    void removePreset()
+    {
+        const int index = preset.getSelectedId() - 2;
+        if (! juce::isPositiveAndBelow (index, (int) request.presets.size()))
+            return;
+        request.presets.erase (request.presets.begin() + index);
+        if (request.onPresetsChanged)
+            request.onPresetsChanged (request.presets);
+        refreshPresets();
+    }
 
     void setupEditor (juce::TextEditor& e, const juce::String& text)
     {
@@ -259,7 +383,7 @@ private:
 
         for (auto* e : { &title, &artist, &startDate, &endDate })
             e->setVisible (woFormat);
-        setSize (600, woFormat ? 570 : 400);
+        setSize (620, woFormat ? 658 : 488);
         readQuality();
         resized();
         repaint();
@@ -396,11 +520,12 @@ private:
     RenderSettings settings;
 
     juce::TextButton wav { "WAV" }, flac { "FLAC" }, mp3 { "MP3" }, wo { "WO Automation" };
-    juce::ComboBox quality, rate;
+    juce::ComboBox quality, rate, loudness, preset;
+    juce::TextButton savePreset { "Save as Preset..." }, deletePreset { "Delete" };
     juce::TextEditor name, title, artist, startDate, endDate;
     juce::TextButton browse { "Browse..." }, cancel { "Cancel" }, renderButton { "Render" };
     std::unique_ptr<juce::FileChooser> chooser;
-    juce::Rectangle<int> formatLabel, qualityLabel, rateLabel, nameLabel, folderLine, noteLine,
+    juce::Rectangle<int> presetLabel, loudnessLabel, formatLabel, qualityLabel, rateLabel, nameLabel, folderLine, noteLine,
                          woHeading, titleLabel, artistLabel, datesLabel, datesTo, datesNote;
 };
 } // namespace pointwave

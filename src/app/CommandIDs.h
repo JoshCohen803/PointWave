@@ -87,10 +87,16 @@ enum CommandIDs : int
 
     // Recording (6.8)
     transportRecord,
+
+    // Keyboard shortcuts (6.9)
+    helpKeyboardShortcuts,
 };
 
 // Effects > (built-in effect N) is effectBase + N (index into builtInEffects()).
 constexpr int effectBase = 0x3000;
 // File > Recent Projects > (N) is recentSessionBase + N.
 constexpr int recentSessionBase = 0x7000;
+// File > Render Preset > (N) is renderPresetBase + N (an action that can go on a key).
+constexpr int renderPresetBase = 0x7100;
+constexpr int maxRenderPresets = 64;
 } // namespace pointwave

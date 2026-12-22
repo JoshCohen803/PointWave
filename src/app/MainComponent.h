@@ -6,6 +6,7 @@
 #include "plugins/PluginHost.h"
 #include "audio/PlaybackEngine.h"
 #include "audio/Render.h"
+#include "audio/RenderPresets.h"
 #include "audio/Recorder.h"
 #include "ui/RecordingPanel.h"
 #include "ui/FileList.h"
@@ -32,6 +33,7 @@ class MainComponent final : public juce::Component,
                             private juce::ChangeListener
 {
 public:
+    void restoreKeyMappings();   // the keys the user set (Help > Keyboard Shortcuts); call after registering commands
     explicit MainComponent (juce::ApplicationCommandManager& commandManager);
     ~MainComponent() override;
 
@@ -128,7 +130,10 @@ private:
     double recordStartSeconds = 0.0;
     bool recordStartKnown = false;
     // File > Render (MainComponentRender.cpp).
-    void showRenderDialog();
+    void showRenderDialog (int presetIndex = -1);   // presetIndex: start from that render preset
+    void renderPresetsChanged (const std::vector<RenderPreset>&);
+    void showKeyboardShortcuts();
+    void saveKeyMappings();
     void startRender (RenderSettings settings, juce::File target);
     bool rendering = false;
     std::atomic<float> renderProgress { 0.0f };

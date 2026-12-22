@@ -2,6 +2,7 @@
 // volume, pan), or the current file with its volume envelope, to WAV, FLAC, MP3 or a WO Automation WAV (with WideOrbit tags).
 
 #include "app/MainComponent.h"
+#include "app/CommandIDs.h"
 #include "ui/RenderDialog.h"
 #include "util/TimeFormat.h"
 
@@ -49,7 +50,7 @@ void rememberRender (juce::PropertiesFile& props, const juce::String& key, const
 }
 } // namespace
 
-void MainComponent::showRenderDialog()
+void MainComponent::showRenderDialog (int presetIndex)
 {
     if (rendering)
         return;
@@ -57,6 +58,16 @@ void MainComponent::showRenderDialog()
     RenderDialog::Request request;
     auto* settings = appProperties.getUserSettings();
     request.settings = RenderSettings::fromString (settings->getValue ("renderSettings", RenderSettings().toString()));
+    request.presets = loadRenderPresets (*settings);
+    request.presetIndex = presetIndex;
+    {
+        juce::Component::SafePointer<MainComponent> safe (this);
+        request.onPresetsChanged = [safe] (const std::vector<RenderPreset>& presets)
+        {
+            if (auto* self = safe.getComponent())
+                self->renderPresetsChanged (presets);
+        };
+    }
 
     juce::File defaultFolder;
     juce::String renderKey;
@@ -202,5 +213,33 @@ void MainComponent::startRender (RenderSettings settings, juce::File target)
             });
         });
     });
+}
+} // namespace pointwave
+
+namespace pointwave
+{
+// Presets were saved or deleted in the Render window: store them, register their actions, and
+// keep each preset's keys with it even when its position in the list changes.
+void MainComponent::renderPresetsChanged (const std::vector<RenderPreset>& presets)
+{
+    auto* props = appProperties.getUserSettings();
+    const auto before = loadRenderPresets (*props);
+    auto& keys = *commands.getKeyMappings();
+
+    std::map<juce::String, juce::Array<juce::KeyPress>> keysByName;
+    for (int i = 0; i < (int) before.size() && i < maxRenderPresets; ++i)
+    {
+        keysByName[before[(size_t) i].name.toLowerCase()] = keys.getKeyPressesAssignedToCommand (renderPresetBase + i);
+        keys.clearAllKeyPresses (renderPresetBase + i);
+    }
+
+    saveRenderPresets (*props, presets);
+    commands.registerAllCommandsForTarget (this);
+
+    for (int i = 0; i < (int) presets.size() && i < maxRenderPresets; ++i)
+        if (auto it = keysByName.find (presets[(size_t) i].name.toLowerCase()); it != keysByName.end())
+            for (auto& k : it->second)
+                keys.addKeyPress (renderPresetBase + i, k);
+    saveKeyMappings();
 }
 } // namespace pointwave

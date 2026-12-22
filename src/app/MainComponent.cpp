@@ -962,6 +962,15 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             menu.addCommandItem (&commands, CommandIDs::multitrackSend);
             menu.addCommandItem (&commands, CommandIDs::clipInsertFile);
             menu.addCommandItem (&commands, CommandIDs::fileRender);
+            {
+                const auto presets = loadRenderPresets (*appProperties.getUserSettings());
+                juce::PopupMenu presetMenu;
+                for (int i = 0; i < juce::jmin ((int) presets.size(), maxRenderPresets); ++i)
+                    presetMenu.addCommandItem (&commands, renderPresetBase + i, presets[(size_t) i].name);
+                if (presets.empty())
+                    presetMenu.addItem (-1, "Save one from the Render window", false);
+                menu.addSubMenu ("Render Preset", presetMenu);
+            }
             menu.addCommandItem (&commands, CommandIDs::fileExportMixdown);
             menu.addSeparator();
             menu.addCommandItem (&commands, CommandIDs::filePrevious);
@@ -997,6 +1006,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             menu.addCommandItem (&commands, CommandIDs::editSelectNone);
             menu.addSeparator();
             menu.addCommandItem (&commands, CommandIDs::editSettings);
+            menu.addCommandItem (&commands, CommandIDs::helpKeyboardShortcuts);
             break;
 
         case 2: // View
@@ -1055,6 +1065,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             break;
 
         case 7: // Help
+            menu.addCommandItem (&commands, CommandIDs::helpKeyboardShortcuts);
             menu.addCommandItem (&commands, CommandIDs::helpCheckForUpdates);
             menu.addSeparator();
             menu.addCommandItem (&commands, CommandIDs::helpAbout);
@@ -1102,6 +1113,11 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
     for (size_t i = 0; i < builtInEffects().size(); ++i)
         if (builtInEffects()[i] != nullptr)
             c.add (effectBase + (int) i);
+
+    c.add (CommandIDs::helpKeyboardShortcuts);
+    const auto presets = loadRenderPresets (*appProperties.getUserSettings());
+    for (int i = 0; i < juce::jmin ((int) presets.size(), maxRenderPresets); ++i)
+        c.add (renderPresetBase + i);
 }
 
 void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -1553,8 +1569,23 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setInfo ("About PointWave", "Show version information", "Help", 0);
             break;
 
+        case CommandIDs::helpKeyboardShortcuts:
+            info.setInfo ("Keyboard Shortcuts...", "See every action and change its keys; import keys from Reaper or ocenaudio", "Help", 0);
+            break;
+
         default:
         {
+            if (juce::isPositiveAndBelow (id - renderPresetBase, maxRenderPresets))
+            {
+                const auto presets = loadRenderPresets (*appProperties.getUserSettings());
+                const int p = id - renderPresetBase;
+                if (p < (int) presets.size())
+                    info.setInfo ("Render Preset: " + presets[(size_t) p].name,
+                                  "Open Render with the " + presets[(size_t) p].name + " preset (" + presets[(size_t) p].settings.describe() + "); Enter renders",
+                                  "Render Presets", 0);
+                info.setActive (! rendering && (multitrack ? session.hasClips() : (activeDoc() != nullptr && activeDoc()->isReady())));
+                break;
+            }
             const int index = id - effectBase;
             const auto& effects = builtInEffects();
             if (juce::isPositiveAndBelow (index, (int) effects.size()) && effects[(size_t) index] != nullptr)
@@ -1719,8 +1750,14 @@ bool MainComponent::perform (const InvocationInfo& invocation)
 
         case CommandIDs::analyzeLoudness:       showLoudnessStatistics(); return true;
         case CommandIDs::helpCheckForUpdates:   updates.checkNow(); showSettings (1); return true;
+        case CommandIDs::helpKeyboardShortcuts: showKeyboardShortcuts(); return true;
         case CommandIDs::helpAbout:             showAbout(); return true;
         default:
+            if (juce::isPositiveAndBelow (invocation.commandID - renderPresetBase, maxRenderPresets))
+            {
+                showRenderDialog (invocation.commandID - renderPresetBase);
+                return true;
+            }
             if (juce::isPositiveAndBelow (invocation.commandID - effectBase, (int) builtInEffects().size()))
             {
                 showEffect (invocation.commandID - effectBase);

@@ -13,6 +13,7 @@ MainWindow::MainWindow (const juce::String& name)
 
     commandManager.registerAllCommandsForTarget (mainComponent.get());
     commandManager.registerAllCommandsForTarget (juce::JUCEApplication::getInstance());
+    mainComponent->restoreKeyMappings();
     addKeyListener (commandManager.getKeyMappings());
 
     setUsingNativeTitleBar (true);

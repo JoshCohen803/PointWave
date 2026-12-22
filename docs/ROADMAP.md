@@ -48,8 +48,8 @@ Release: **6.4 (fades), 6.5 (markers), 6.6 (recording)**.
 
 | Item | Notes |
 |---|---|
-| Shortcuts panel | Settings > Shortcuts: every action in a filterable list (like Reaper's Actions), assign or clear any key, reset to defaults, export/import so every station PC can share one set. |
-| Render presets | Named presets ("FullShow", "Guests", "Spot :30") with format, bitrate, rate, loudness target (e.g. -16 LUFS), true-peak ceiling and folder. Each preset is an action you can put on a key (F3, F4...). |
+| Shortcuts panel | **Done in 6.9 (22 Dec):** Help > Keyboard Shortcuts, with search, add/remove keys, conflict check, reset, export/import (.pwkeys), and import from Reaper and ocenaudio exports. Planned: Settings > Shortcuts: every action in a filterable list (like Reaper's Actions), assign or clear any key, reset to defaults, export/import so every station PC can share one set. |
+| Render presets | **Done in 6.9 (22 Dec):** Save as Preset in Render, File > Render Preset, each preset an action for a key; loudness target in Render (true peak -1 dBTP). Planned: Named presets ("FullShow", "Guests", "Spot :30") with format, bitrate, rate, loudness target (e.g. -16 LUFS), true-peak ceiling and folder. Each preset is an action you can put on a key (F3, F4...). |
 | UI overhaul | Josh (18 Dec): "the UI still needs some MAJOR work". Start with his list of what feels wrong, then a full pass: layout, sizes, readability, what's always visible, how editing feels. Also the windows still in the old styling (effect dialogs, VST3 plug-in window, update bar, Settings tabs), the light theme and 115/130% sizes. May need more than this fortnight; if so it takes time from Phase 1, not from hardening. |
 | Cart player (decide) | Soundboard of hotkey buttons. Only if staff need it before rollout; otherwise it moves after 7.0. |
 

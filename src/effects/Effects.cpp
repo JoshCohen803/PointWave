@@ -167,22 +167,35 @@ public:
         {
             // The limiter works on sample peaks; true peaks between samples can be a little
             // higher, so measure and tighten until the true peak is under the ceiling.
+            // Limiting also lowers the loudness a little, so when the peaks are in line but the
+            // loudness has dropped, make it up and limit again, until both are right.
             const float ceilingDb = value (v, "ceiling", -1.0f);
             float limitDb = ceilingDb - 0.3f;
+            bool justLimited = false;
 
-            for (int pass = 0; pass < 4; ++pass)
+            for (int pass = 0; pass < 8; ++pass)
             {
-                const auto stats = analyseLoudness (audio, sampleRate, 0, n, stage (0.4f + 0.15f * (float) pass));
+                const auto stats = analyseLoudness (audio, sampleRate, 0, n, stage (0.3f + 0.08f * (float) pass));
                 if (cancelled)
                     return false;
-                if (stats.truePeak <= ceilingDb)
-                    break;
 
-                if (pass > 0)
-                    limitDb -= (stats.truePeak - ceilingDb) + 0.1f;
+                const float peakOver = stats.truePeak - ceilingDb;
+                const float shortBy = target - stats.integrated;
+                if (peakOver <= 0.0f)
+                {
+                    if (std::abs (shortBy) < 0.2f || pass == 7)
+                        break;
+                    audio.applyGain (dbToGain (shortBy));
+                    justLimited = false;
+                    continue;
+                }
+
+                if (justLimited)
+                    limitDb -= peakOver + 0.1f; // true peaks between samples got through: tighten
 
                 if (! dynamics::limit (audio, sampleRate, dbToGain (limitDb), 5.0f, 60.0f, nullptr))
                     return false;
+                justLimited = true;
             }
         }
         return done (progress);

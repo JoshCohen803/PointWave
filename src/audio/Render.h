@@ -15,6 +15,7 @@ struct RenderSettings
     int bitsPerSample = 24;   // WAV: 16, 24 or 32 (float); FLAC: 16 or 24
     int mp3Kbps = 192;
     double sampleRate = 0.0;  // 0 = keep the source's rate (MP3 falls back to 44.1 kHz if it can't carry it)
+    float loudness = 0.0f;    // LUFS target (e.g. -16), true peaks kept under -1 dBTP; 0 = leave the level alone
     ScotInfo scot;            // WO Automation tags (not saved with the settings)
 
     juce::String extension() const

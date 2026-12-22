@@ -2,25 +2,28 @@
 #include "audio/AudioWriter.h"
 #include "edit/EditOps.h"
 #include "platform/Mp3Encoder.h"
+#include "effects/Effect.h"
 
 namespace pointwave
 {
 juce::String RenderSettings::describe() const
 {
+    const auto level = loudness < 0.0f ? ", " + juce::String (loudness, 0) + " LUFS" : juce::String();
     if (format == Format::woAutomation)
-        return "WO Automation WAV, 16-bit, 44.1 kHz stereo";
+        return "WO Automation WAV, 16-bit, 44.1 kHz stereo" + level;
     juce::String s = format == Format::mp3  ? "MP3, " + juce::String (mp3Kbps) + " kbps"
                    : format == Format::flac ? "FLAC, " + juce::String (bitsPerSample) + "-bit"
                    : "WAV, " + (bitsPerSample == 32 ? juce::String ("32-bit float") : juce::String (bitsPerSample) + "-bit");
     s << ", " << (sampleRate > 0.0 ? juce::String (sampleRate / 1000.0, sampleRate == 44100.0 ? 1 : 0) + " kHz"
                                    : juce::String ("source rate"));
+    s << level;
     return s;
 }
 
 juce::String RenderSettings::toString() const
 {
     const char* f = format == Format::mp3 ? "mp3" : format == Format::woAutomation ? "wo" : format == Format::flac ? "flac" : "wav";
-    return juce::String (f) + ";" + juce::String (bitsPerSample) + ";" + juce::String (mp3Kbps) + ";" + juce::String (sampleRate, 0);
+    return juce::String (f) + ";" + juce::String (bitsPerSample) + ";" + juce::String (mp3Kbps) + ";" + juce::String (sampleRate, 0) + ";" + juce::String (loudness, 1);
 }
 
 RenderSettings RenderSettings::fromString (const juce::String& text)
@@ -33,6 +36,7 @@ RenderSettings RenderSettings::fromString (const juce::String& text)
         s.bitsPerSample = juce::jlimit (16, 32, parts[1].getIntValue());
         s.mp3Kbps = juce::jlimit (64, 320, parts[2].getIntValue());
         s.sampleRate = juce::jmax (0.0, parts[3].getDoubleValue());
+        s.loudness = parts.size() >= 5 ? juce::jlimit (-40.0f, 0.0f, parts[4].getFloatValue()) : 0.0f;
     }
     return s;
 }
@@ -80,6 +84,26 @@ juce::String renderToFile (const AudioData& audio, const RenderSettings& setting
         converted.numChannels = channels;
         converted.numSamples = converted.buffer.getNumSamples();
         source = &converted;
+    }
+
+    // Loudness: normalise to the target, with true peaks under -1 dBTP.
+    AudioData levelled;
+    if (settings.loudness < 0.0f)
+    {
+        levelled.buffer = source->buffer;
+        levelled.sampleRate = source->sampleRate;
+        levelled.numChannels = source->numChannels;
+        levelled.numSamples = source->numSamples;
+        for (auto& effect : builtInEffects())
+            if (effect != nullptr && effect->getId() == "loudnessNormalize") // nullptr = menu separator
+            {
+                juce::String error;
+                const ParamValues values { { "target", settings.loudness }, { "ceiling", -1.0f }, { "limit", 0.0f } };
+                if (! effect->process (levelled.buffer, levelled.sampleRate, values,
+                                       [&] (float p) { progress.store (0.5f + 0.2f * p); return ! shouldCancel(); }, error))
+                    return error.isNotEmpty() ? "Loudness: " + error : juce::String ("Cancelled");
+            }
+        source = &levelled;
     }
 
     if (settings.format == RenderSettings::Format::mp3)

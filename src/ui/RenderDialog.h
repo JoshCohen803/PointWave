@@ -3,9 +3,12 @@
 #include "audio/Render.h"
 #include "ui/Theme.h"
 
+#include <tuple>
+
 namespace pointwave
 {
 // File > Render: choose format, quality, sample rate and where to write; then onRender runs.
+// The WO Automation format adds the tags WideOrbit reads (title, artist, dates it may play).
 class RenderDialog final : public juce::Component
 {
 public:
@@ -16,13 +19,13 @@ public:
         double sourceRate = 44100.0;
         juce::String defaultName;      // without extension
         juce::File folder;
-        RenderSettings settings;
+        RenderSettings settings;       // settings.scot: the tags to start from
     };
 
     RenderDialog (Request r, std::function<void (RenderSettings, juce::File)> onRenderChosen)
         : request (std::move (r)), onRender (std::move (onRenderChosen)), settings (request.settings)
     {
-        for (auto* b : { &wav, &flac, &mp3 })
+        for (auto* b : { &wav, &flac, &mp3, &wo })
         {
             b->setRadioGroupId (7);
             b->setClickingTogglesState (true);
@@ -31,27 +34,36 @@ public:
         }
         wav.setConnectedEdges (juce::Button::ConnectedOnRight);
         flac.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
-        mp3.setConnectedEdges (juce::Button::ConnectedOnLeft);
+        mp3.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
+        wo.setConnectedEdges (juce::Button::ConnectedOnLeft);
+        wo.setTooltip ("WAV with the tags WideOrbit reads on import (same as Audition's \"WO Automation for Radio\")");
         wav.onClick  = [this] { setFormat (RenderSettings::Format::wav); };
         flac.onClick = [this] { setFormat (RenderSettings::Format::flac); };
         mp3.onClick  = [this] { setFormat (RenderSettings::Format::mp3); };
+        wo.onClick   = [this] { setFormat (RenderSettings::Format::woAutomation); };
 
         addAndMakeVisible (quality);
         quality.onChange = [this] { readQuality(); };
         addAndMakeVisible (rate);
         rate.onChange = [this]
         {
+            if (settings.format == RenderSettings::Format::woAutomation)
+                return;
             const auto id = rate.getSelectedId();
             settings.sampleRate = id == 2 ? 44100.0 : id == 3 ? 48000.0 : 0.0;
             repaint();
         };
 
-        name.setText (request.defaultName, false);
-        name.setFont (theme::uiFont (15.0f));
-        name.setJustification (juce::Justification::centredLeft);
-        name.setIndents (10, 0);
-        name.onReturnKey = [this] { render(); };
-        addAndMakeVisible (name);
+        setupEditor (name, request.defaultName);
+        setupEditor (title, settings.scot.title.isNotEmpty() ? settings.scot.title : request.defaultName);
+        title.setInputRestrictions (ScotInfo::maxTitle);
+        setupEditor (artist, settings.scot.artist);
+        artist.setInputRestrictions (ScotInfo::maxArtist);
+        setupEditor (startDate, (settings.scot.start.isValid() ? settings.scot.start : ScotDate::today()).toString());
+        setupEditor (endDate, settings.scot.end.toString());
+        endDate.setTextToShowWhenEmpty ("Never", theme::textDim);
+        startDate.setTooltip ("First day it may play (MM/DD/YYYY)");
+        endDate.setTooltip ("Last day it may play (MM/DD/YYYY). Leave blank to run with no end date.");
 
         browse.onClick = [this] { chooseFile(); };
         addAndMakeVisible (browse);
@@ -62,16 +74,10 @@ public:
         addAndMakeVisible (cancel);
         addAndMakeVisible (renderButton);
 
-        (settings.format == RenderSettings::Format::mp3 ? mp3 : settings.format == RenderSettings::Format::flac ? flac : wav)
+        (settings.format == RenderSettings::Format::mp3 ? mp3 : settings.format == RenderSettings::Format::flac ? flac
+         : settings.format == RenderSettings::Format::woAutomation ? wo : wav)
             .setToggleState (true, juce::dontSendNotification);
         setFormat (settings.format);
-
-        rate.addItem ("Same as the source (" + khz (request.sourceRate) + ")", 1);
-        rate.addItem ("44.1 kHz", 2);
-        rate.addItem ("48 kHz", 3);
-        rate.setSelectedId (settings.sampleRate == 44100.0 ? 2 : settings.sampleRate == 48000.0 ? 3 : 1, juce::dontSendNotification);
-
-        setSize (560, 400);
     }
 
     static void show (Request request, juce::Component* parent, std::function<void (RenderSettings, juce::File)> onRender)
@@ -99,8 +105,11 @@ public:
         g.setFont (theme::uiFont (13.5f));
         g.drawText (request.sourceDetail, r.removeFromTop (20), juce::Justification::centredLeft, true);
 
-        for (auto [area, text] : { std::pair { formatLabel, "Format" }, std::pair { qualityLabel, "Quality" },
-                                   std::pair { rateLabel, "Sample rate" }, std::pair { nameLabel, "File name" } })
+        std::vector<std::pair<juce::Rectangle<int>, const char*>> labels { { formatLabel, "Format" }, { qualityLabel, "Quality" },
+                                                                           { rateLabel, "Sample rate" }, { nameLabel, "File name" } };
+        if (isWo())
+            labels.insert (labels.end(), { { titleLabel, "Title" }, { artistLabel, "Artist" }, { datesLabel, "Plays from" } });
+        for (auto [area, text] : labels)
         {
             g.setColour (theme::textDim);
             g.setFont (theme::semiboldFont (13.0f));
@@ -111,11 +120,30 @@ public:
         g.setFont (theme::uiFont (13.0f));
         g.drawText ("Folder: " + request.folder.getFullPathName(), folderLine, juce::Justification::centredLeft, true);
 
+        if (isWo())
+        {
+            g.setColour (theme::text);
+            g.setFont (theme::semiboldFont (14.0f));
+            g.drawText ("WideOrbit tags", woHeading, juce::Justification::centredLeft);
+            g.setColour (theme::border);
+            g.fillRect (woHeading.withTrimmedLeft (120).withSizeKeepingCentre (woHeading.getWidth() - 120, 1));
+            g.setColour (theme::textDim);
+            g.setFont (theme::uiFont (13.0f));
+            g.drawText ("to", datesTo, juce::Justification::centred);
+            g.drawText ("Blank end date = no end date", datesNote, juce::Justification::centredLeft, true);
+        }
+
         if (settings.format == RenderSettings::Format::mp3 && settings.sampleRate == 0.0 && request.sourceRate != 44100.0
             && request.sourceRate != 48000.0 && request.sourceRate != 32000.0)
         {
             g.setColour (theme::infoGlyph);
             g.drawText ("MP3 can't carry " + khz (request.sourceRate) + ": it will be converted to 44.1 kHz.",
+                        noteLine, juce::Justification::centredLeft, true);
+        }
+        else if (isWo())
+        {
+            g.setColour (theme::textDim);
+            g.drawText ("16-bit, 44.1 kHz stereo WAV with Scott/WideOrbit tags, like Audition's \"WO Automation for Radio\".",
                         noteLine, juce::Justification::centredLeft, true);
         }
     }
@@ -133,11 +161,12 @@ public:
             return line;
         };
 
-        auto f = row (formatLabel).removeFromLeft (300);
-        const int w = f.getWidth() / 3;
-        wav.setBounds (f.removeFromLeft (w));
-        flac.setBounds (f.removeFromLeft (w));
-        mp3.setBounds (f);
+        auto f = row (formatLabel).removeFromLeft (420);
+        const int w = f.getWidth() / 4;
+        wav.setBounds (f.removeFromLeft (w - 10));
+        flac.setBounds (f.removeFromLeft (w - 10));
+        mp3.setBounds (f.removeFromLeft (w - 10));
+        wo.setBounds (f);
         quality.setBounds (row (qualityLabel).removeFromLeft (300));
         rate.setBounds (row (rateLabel).removeFromLeft (300));
         auto n = row (nameLabel);
@@ -146,6 +175,20 @@ public:
         name.setBounds (n);
         folderLine = r.removeFromTop (20).withTrimmedLeft (110);
         noteLine = r.removeFromTop (22).withTrimmedLeft (110);
+
+        if (isWo())
+        {
+            r.removeFromTop (8);
+            woHeading = r.removeFromTop (24);
+            r.removeFromTop (8);
+            title.setBounds (row (titleLabel));
+            artist.setBounds (row (artistLabel));
+            auto d = row (datesLabel);
+            startDate.setBounds (d.removeFromLeft (130));
+            datesTo = d.removeFromLeft (36);
+            endDate.setBounds (d.removeFromLeft (130));
+            datesNote = d.withTrimmedLeft (12);
+        }
 
         auto buttons = getLocalBounds().reduced (24, 20).removeFromBottom (38);
         renderButton.setBounds (buttons.removeFromRight (130));
@@ -159,10 +202,42 @@ private:
         return juce::String (rate / 1000.0, std::fmod (rate, 1000.0) == 0.0 ? 0 : 1) + " kHz";
     }
 
+    bool isWo() const { return settings.format == RenderSettings::Format::woAutomation; }
+
+    void setupEditor (juce::TextEditor& e, const juce::String& text)
+    {
+        e.setText (text, false);
+        e.setFont (theme::uiFont (15.0f));
+        e.setJustification (juce::Justification::centredLeft);
+        e.setIndents (10, 0);
+        e.onReturnKey = [this] { render(); };
+        addAndMakeVisible (e);
+    }
+
     void setFormat (RenderSettings::Format f)
     {
         settings.format = f;
         quality.clear (juce::dontSendNotification);
+        rate.clear (juce::dontSendNotification);
+        const bool woFormat = f == RenderSettings::Format::woAutomation;
+        quality.setEnabled (! woFormat);
+        rate.setEnabled (! woFormat);
+
+        if (woFormat)
+        {
+            quality.addItem ("16-bit", 16);
+            quality.setSelectedId (16, juce::dontSendNotification);
+            rate.addItem ("44.1 kHz", 2);
+            rate.setSelectedId (2, juce::dontSendNotification);
+        }
+        else
+        {
+            rate.addItem ("Same as the source (" + khz (request.sourceRate) + ")", 1);
+            rate.addItem ("44.1 kHz", 2);
+            rate.addItem ("48 kHz", 3);
+            rate.setSelectedId (settings.sampleRate == 44100.0 ? 2 : settings.sampleRate == 48000.0 ? 3 : 1, juce::dontSendNotification);
+        }
+
         if (f == RenderSettings::Format::mp3)
         {
             for (int k : { 128, 160, 192, 256, 320 })
@@ -171,7 +246,7 @@ private:
             if (quality.getSelectedId() == 0)
                 quality.setSelectedId (192, juce::dontSendNotification);
         }
-        else
+        else if (! woFormat)
         {
             quality.addItem ("16-bit", 16);
             quality.addItem ("24-bit", 24);
@@ -181,14 +256,20 @@ private:
             if (quality.getSelectedId() == 0)
                 quality.setSelectedId (24, juce::dontSendNotification);
         }
+
+        for (auto* e : { &title, &artist, &startDate, &endDate })
+            e->setVisible (woFormat);
+        setSize (600, woFormat ? 570 : 400);
         readQuality();
+        resized();
+        repaint();
     }
 
     void readQuality()
     {
         if (settings.format == RenderSettings::Format::mp3)
             settings.mp3Kbps = quality.getSelectedId();
-        else
+        else if (! isWo())
             settings.bitsPerSample = quality.getSelectedId();
         repaint();
     }
@@ -223,8 +304,56 @@ private:
         });
     }
 
+    void showProblem (const juce::String& message, juce::Component& field)
+    {
+        juce::NativeMessageBox::showForOptionsAsync (juce::MessageBoxOptions()
+                                          .withIconType (juce::MessageBoxIconType::WarningIcon)
+                                          .withTitle ("Render")
+                                          .withMessage (message)
+                                          .withButton ("OK", 0)
+                                          .withAssociatedComponent (this),
+                                      nullptr);
+        field.grabKeyboardFocus();
+    }
+
+    // Reads the WideOrbit tags into settings.scot; false (after saying why) if a date is wrong.
+    bool readTags()
+    {
+        auto& tags = settings.scot;
+        tags.title = title.getText().trim();
+        if (tags.title.isEmpty())
+            tags.title = target().getFileNameWithoutExtension().substring (0, ScotInfo::maxTitle);
+        tags.artist = artist.getText().trim();
+
+        tags.start = ScotDate::parse (startDate.getText());
+        if (startDate.getText().trim().isEmpty())
+            tags.start = ScotDate::today();
+        else if (! tags.start.isValid())
+        {
+            showProblem ("The start date should look like 12/21/2026.", startDate);
+            return false;
+        }
+
+        tags.end = ScotDate::parse (endDate.getText());
+        if (endDate.getText().trim().isNotEmpty() && ! tags.end.isValid())
+        {
+            showProblem ("The end date should look like 12/31/2026, or be left blank for no end date.", endDate);
+            return false;
+        }
+        if (tags.end.isValid()
+            && std::tuple (tags.end.year, tags.end.month, tags.end.day) < std::tuple (tags.start.year, tags.start.month, tags.start.day))
+        {
+            showProblem ("The end date is before the start date.", endDate);
+            return false;
+        }
+        return true;
+    }
+
     void render()
     {
+        if (isWo() && ! readTags())
+            return;
+
         const auto file = target();
         if (! file.exists())
         {
@@ -266,11 +395,12 @@ private:
     std::function<void (RenderSettings, juce::File)> onRender;
     RenderSettings settings;
 
-    juce::TextButton wav { "WAV" }, flac { "FLAC" }, mp3 { "MP3" };
+    juce::TextButton wav { "WAV" }, flac { "FLAC" }, mp3 { "MP3" }, wo { "WO Automation" };
     juce::ComboBox quality, rate;
-    juce::TextEditor name;
+    juce::TextEditor name, title, artist, startDate, endDate;
     juce::TextButton browse { "Browse..." }, cancel { "Cancel" }, renderButton { "Render" };
     std::unique_ptr<juce::FileChooser> chooser;
-    juce::Rectangle<int> formatLabel, qualityLabel, rateLabel, nameLabel, folderLine, noteLine;
+    juce::Rectangle<int> formatLabel, qualityLabel, rateLabel, nameLabel, folderLine, noteLine,
+                         woHeading, titleLabel, artistLabel, datesLabel, datesTo, datesNote;
 };
 } // namespace pointwave

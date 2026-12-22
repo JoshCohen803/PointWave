@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.24)
 # The ONE version number for PointWave. The app, the installer and the git
 # tag (vX.Y.Z) all come from this. See RELEASING.md.
 # ---------------------------------------------------------------------------
-project(PointWave VERSION 6.5.1 LANGUAGES C CXX)
+project(PointWave VERSION 6.6.0 LANGUAGES C CXX)
 
 # GitHub "owner/repo" the in-app updater checks for new releases.
 set(POINTWAVE_GITHUB_REPO "JoshCohen803/PointWave")
@@ -66,6 +66,7 @@ target_sources(PointWave PRIVATE
     src/platform/NativeWindow.cpp
     src/platform/Mp3Encoder.cpp
     src/audio/Render.cpp
+    src/audio/ScotChunk.cpp
     src/update/UpdateManager.cpp)
 
 target_include_directories(PointWave PRIVATE src)
@@ -123,7 +124,7 @@ endif()
 # --- Command-line checks -------------------------------------------------------
 juce_add_console_app(PointWaveTests PRODUCT_NAME "PointWaveTests")
 target_sources(PointWaveTests PRIVATE tests/AnalyzeTool.cpp tests/EffectsTest.cpp tests/MultitrackTest.cpp tests/StretchTest.cpp tests/EnvelopeTest.cpp tests/RenderTest.cpp
-                                      src/audio/Render.cpp src/platform/Mp3Encoder.cpp
+                                      src/audio/Render.cpp src/audio/ScotChunk.cpp src/platform/Mp3Encoder.cpp
                                       src/audio/TimeStretcher.cpp src/analysis/Loudness.cpp
                                       src/audio/AudioData.cpp src/multitrack/Session.cpp
                                       src/multitrack/SessionFile.cpp src/audio/AudioWriter.cpp src/edit/EditOps.cpp src/edit/Envelope.cpp

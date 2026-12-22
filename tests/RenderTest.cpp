@@ -112,6 +112,51 @@ int runRenderTests()
     }
 
     {
+        // WO Automation: 16-bit 44.1 kHz stereo WAV laid out RIFF, fmt (18), scot (424), data, as Audition writes it.
+        RenderSettings s;
+        s.format = RenderSettings::Format::woAutomation;
+        s.scot.title = "GYG OPEN 1";
+        s.scot.artist = "Test ARTIST";
+        s.scot.start = ScotDate::parse ("12/21/2026");
+        s.scot.end = ScotDate::parse ("1/15/27");
+        const auto f = dir.getChildFile ("spot.wav");
+        const auto error = renderToFile (*source, s, f, progress, never);
+        check (error.isEmpty(), "WO Automation WAV writes (" + error + ")");
+
+        juce::MemoryBlock bytes;
+        f.loadFileAsData (bytes);
+        const auto* b = static_cast<const char*> (bytes.getData());
+        auto u32 = [b] (int at) { return (juce::uint32) juce::ByteOrder::littleEndianInt (b + at); };
+        auto u16 = [b] (int at) { return (int) juce::ByteOrder::littleEndianShort (b + at); };
+        check (bytes.getSize() == 478 + 88200 * 4 && juce::String (b, 4) == "RIFF" && u32 (4) == bytes.getSize() - 8
+                   && juce::String (b + 8, 8) == "WAVEfmt " && u32 (16) == 18 && u16 (20) == 1 && u16 (22) == 2
+                   && u32 (24) == 44100 && u16 (34) == 16 && juce::String (b + 38, 4) == "scot" && u32 (42) == 424
+                   && juce::String (b + 470, 4) == "data" && u32 (474) == 88200 * 4,
+               "  layout matches Audition: fmt 18, scot 424 at byte 38, data at 470");
+        const auto* scot = b + 46;
+        check (juce::String (scot + 4, 10) == "GYG OPEN 1" && scot[4 + 10] == ' ' && juce::String (scot + 267, 11) == "Test ARTIST"
+                   && juce::String (scot + 52, 5) == "00:02" && u16 (46 + 61) == 2 && u16 (46 + 63) == 0
+                   && juce::String (scot + 65, 6) == "122126" && juce::String (scot + 71, 6) == "011527"
+                   && u32 (46 + 84) == 20 && (juce::uint8) scot[138] == 0xff,
+               "  scot fields: title, artist, length 00:02 (2.00 s), dates 122126-011527, EOM 20 tenths");
+
+        const auto tags = readScotInfo (f);
+        check (tags && tags->title == "GYG OPEN 1" && tags->artist == "Test ARTIST" && tags->start.toString() == "12/21/2026"
+                   && tags->end.toString() == "01/15/2027",
+               "  tags read back from the file");
+        const auto d = decode (f);
+        check (d.rate == 44100.0 && d.channels == 2 && d.length == 88200 && std::abs (d.freq - 1000.0) < 2.0,
+               "  plays as normal 44.1 kHz stereo audio (" + juce::String (d.freq, 1) + " Hz)");
+
+        s.scot.end = {};
+        renderToFile (*source, s, f, progress, never);
+        const auto open = readScotInfo (f);
+        check (open && ! open->end.isValid(), "  no end date round-trips (written as 12/31/45, like Audition)");
+        check (! ScotDate::parse ("13/40/2026").isValid() && ScotDate::parse ("2026-12-21").toString() == "12/21/2026",
+               "  date parsing rejects nonsense and accepts 2026-12-21");
+    }
+
+    {
         // Two clips, the second muted: the render must match what the mixer plays.
         MixSnapshot mix;
         mix.sampleRate = 48000.0;

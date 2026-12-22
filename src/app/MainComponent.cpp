@@ -1316,7 +1316,7 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             break;
 
         case CommandIDs::fileRender:
-            info.setInfo ("Render...", "Write the multitrack mix, or the current file, to WAV, FLAC or MP3", "File", 0);
+            info.setInfo ("Render...", "Write the multitrack mix, or the current file, to WAV, FLAC, MP3 or WO Automation WAV", "File", 0);
             info.addDefaultKeypress ('r', ctrl | juce::ModifierKeys::altModifier);
             info.setActive (! rendering && (multitrack ? session.hasClips() : (activeDoc() != nullptr && activeDoc()->isReady())));
             break;

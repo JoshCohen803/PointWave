@@ -1,5 +1,5 @@
 // MainComponent: File > Render. Writes the multitrack mix exactly as it plays (mute, solo,
-// volume, pan), or the current file with its volume envelope, to WAV, FLAC or MP3.
+// volume, pan), or the current file with its volume envelope, to WAV, FLAC, MP3 or a WO Automation WAV (with WideOrbit tags).
 
 #include "app/MainComponent.h"
 #include "ui/RenderDialog.h"
@@ -7,6 +7,48 @@
 
 namespace pointwave
 {
+namespace
+{
+// What was last rendered from each project or file (file name and WideOrbit tags), so the
+// next render of the same thing starts from it. Kept in the settings, newest last.
+constexpr int maxRememberedRenders = 100;
+
+std::unique_ptr<juce::XmlElement> rememberedRender (juce::PropertiesFile& props, const juce::String& key)
+{
+    if (auto xml = props.getXmlValue ("renderMemory"))
+        for (auto* e : xml->getChildIterator())
+            if (e->getStringAttribute ("key") == key)
+                return std::make_unique<juce::XmlElement> (*e);
+    return nullptr;
+}
+
+void rememberRender (juce::PropertiesFile& props, const juce::String& key, const juce::File& target, const ScotInfo& tags)
+{
+    auto xml = props.getXmlValue ("renderMemory");
+    if (xml == nullptr)
+        xml = std::make_unique<juce::XmlElement> ("RenderMemory");
+
+    for (auto* e = xml->getFirstChildElement(); e != nullptr;)
+    {
+        auto* next = e->getNextElement();
+        if (e->getStringAttribute ("key") == key)
+            xml->removeChildElement (e, true);
+        e = next;
+    }
+    while (xml->getNumChildElements() >= maxRememberedRenders)
+        xml->removeChildElement (xml->getFirstChildElement(), true);
+
+    auto* e = xml->createNewChildElement ("Render");
+    e->setAttribute ("key", key);
+    e->setAttribute ("name", target.getFileNameWithoutExtension());
+    e->setAttribute ("title", tags.title);
+    e->setAttribute ("artist", tags.artist);
+    e->setAttribute ("start", tags.start.toString());
+    e->setAttribute ("end", tags.end.toString());
+    props.setValue ("renderMemory", xml.get());
+}
+} // namespace
+
 void MainComponent::showRenderDialog()
 {
     if (rendering)
@@ -17,6 +59,7 @@ void MainComponent::showRenderDialog()
     request.settings = RenderSettings::fromString (settings->getValue ("renderSettings", RenderSettings().toString()));
 
     juce::File defaultFolder;
+    juce::String renderKey;
     if (multitrack)
     {
         if (! session.hasClips())
@@ -29,6 +72,7 @@ void MainComponent::showRenderDialog()
         request.sourceRate = session.sampleRate;
         request.defaultName = name;
         defaultFolder = sessionFile.getParentDirectory();
+        renderKey = "project:" + (sessionFile != juce::File() ? sessionFile.getFullPathName() : juce::String ("untitled"));
     }
     else
     {
@@ -42,6 +86,20 @@ void MainComponent::showRenderDialog()
         request.sourceRate = doc->getSampleRate();
         request.defaultName = doc->file.getFileNameWithoutExtension();
         defaultFolder = doc->untitled ? juce::File() : doc->file.getParentDirectory();
+        renderKey = "file:" + doc->file.getFullPathName();
+        if (! doc->untitled && doc->file.hasFileExtension ("wav"))
+            if (auto tags = readScotInfo (doc->file))
+                request.settings.scot = *tags;
+    }
+
+    // The same project or file again: start from its last file name and tags.
+    if (auto last = rememberedRender (*settings, renderKey))
+    {
+        request.defaultName = last->getStringAttribute ("name", request.defaultName);
+        request.settings.scot.title = last->getStringAttribute ("title");
+        request.settings.scot.artist = last->getStringAttribute ("artist");
+        request.settings.scot.start = ScotDate::parse (last->getStringAttribute ("start"));
+        request.settings.scot.end = ScotDate::parse (last->getStringAttribute ("end"));
     }
 
     const juce::File lastFolder (settings->getValue ("renderFolder"));
@@ -50,13 +108,14 @@ void MainComponent::showRenderDialog()
                    : juce::File::getSpecialLocation (juce::File::userMusicDirectory);
 
     juce::Component::SafePointer<MainComponent> safeThis (this);
-    RenderDialog::show (request, this, [safeThis] (RenderSettings chosen, juce::File target)
+    RenderDialog::show (request, this, [safeThis, renderKey] (RenderSettings chosen, juce::File target)
     {
         if (auto* self = safeThis.getComponent())
         {
             auto* props = self->appProperties.getUserSettings();
             props->setValue ("renderSettings", chosen.toString());
             props->setValue ("renderFolder", target.getParentDirectory().getFullPathName());
+            rememberRender (*props, renderKey, target, chosen.scot);
             self->startRender (chosen, target);
         }
     });

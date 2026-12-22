@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio/AudioData.h"
+#include "audio/ScotChunk.h"
 #include "multitrack/Session.h"
 
 namespace pointwave
@@ -8,12 +9,13 @@ namespace pointwave
 // How to write a rendered file.
 struct RenderSettings
 {
-    enum class Format { wav, flac, mp3 };
+    enum class Format { wav, flac, mp3, woAutomation };   // woAutomation: 16-bit 44.1 kHz stereo WAV + scot chunk
 
     Format format = Format::wav;
     int bitsPerSample = 24;   // WAV: 16, 24 or 32 (float); FLAC: 16 or 24
     int mp3Kbps = 192;
     double sampleRate = 0.0;  // 0 = keep the source's rate (MP3 falls back to 44.1 kHz if it can't carry it)
+    ScotInfo scot;            // WO Automation tags (not saved with the settings)
 
     juce::String extension() const
     {

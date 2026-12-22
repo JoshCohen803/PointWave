@@ -2,6 +2,7 @@
 #include "app/CommandIDs.h"
 #include "app/CrashLog.h"
 #include "app/ShortcutCard.h"
+#include "app/UserGuide.h"
 #include "app/SettingsComponent.h"
 #include "util/TimeFormat.h"
 #include "platform/NativeWindow.h"
@@ -1227,6 +1228,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             break;
 
         case 7: // Help
+            menu.addCommandItem (&commands, CommandIDs::helpUserGuide);
             menu.addCommandItem (&commands, CommandIDs::helpKeyboardShortcuts);
             menu.addCommandItem (&commands, CommandIDs::helpShortcutCard);
             menu.addCommandItem (&commands, CommandIDs::helpCheckForUpdates);
@@ -1281,6 +1283,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
     c.add (CommandIDs::helpKeyboardShortcuts);
     c.add (CommandIDs::helpReportProblem);
     c.add (CommandIDs::helpShortcutCard);
+    c.add (CommandIDs::helpUserGuide);
     c.addArray ({ CommandIDs::markerAdd, CommandIDs::markerNext, CommandIDs::markerPrevious, CommandIDs::markerRename,
                   CommandIDs::markerDelete, CommandIDs::markerDeleteAll, CommandIDs::viewMarkers });
     for (int i = 0; i < maxMarkerGoto; ++i)
@@ -1735,6 +1738,10 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setInfo ("Check for Updates...", "Check GitHub for a newer version", "Help", 0);
             break;
 
+        case CommandIDs::helpUserGuide:
+            info.setInfo ("User Guide...", "Open a short guide to PointWave in your browser", "Help", 0);
+            break;
+
         case CommandIDs::helpShortcutCard:
             info.setInfo ("Print Shortcut Card...", "Open a printable card of the current keyboard shortcuts in your browser", "Help", 0);
             break;
@@ -1981,6 +1988,7 @@ bool MainComponent::perform (const InvocationInfo& invocation)
         case CommandIDs::markerDeleteAll:       deleteAllMarkers(); return true;
         case CommandIDs::viewMarkers:           markerPanelClosedByUser = markerPanelShown; showMarkerPanel (! markerPanelShown); return true;
         case CommandIDs::helpReportProblem:     showReportProblem(); return true;
+        case CommandIDs::helpUserGuide:         writeUserGuide (commands, POINTWAVE_VERSION).startAsProcess(); return true;
         case CommandIDs::helpShortcutCard:      writeShortcutCard (commands, POINTWAVE_VERSION).startAsProcess(); return true;
         case CommandIDs::helpAbout:             showAbout(); return true;
         default:

@@ -101,6 +101,7 @@ enum CommandIDs : int
     // Crash reports (6.14)
     helpReportProblem,
     helpShortcutCard,
+    helpUserGuide,
 };
 
 // Effects > (built-in effect N) is effectBase + N (index into builtInEffects()).

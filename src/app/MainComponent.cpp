@@ -793,7 +793,7 @@ void MainComponent::updateStatus()
     }
 
     if (recorder.isRecording())
-        sections.add ("Recording from " + recorder.getDeviceName());
+        sections.add ((punchDoc != nullptr ? "Recording (punch-in over the selection) from " : "Recording from ") + recorder.getDeviceName());
     else if (doc == nullptr)
         sections.add ("Ready");
     else if (doc->loading)

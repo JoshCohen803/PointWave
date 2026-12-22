@@ -150,6 +150,12 @@ private:
     std::vector<ActiveTake> activeTakes;
     double recordStartSeconds = 0.0;
     bool recordStartKnown = false;
+    // Punch-in (Waveform view with a selection): the take replaces the selection.
+    std::shared_ptr<AudioDocument> punchDoc;
+    juce::int64 punchStart = 0, punchEnd = 0;
+    double punchTakeStart = -1.0;   // file position of the take's first sample, once known
+    bool stoppingRecording = false;
+    void applyPunchIn (AudioDocument&, const juce::File& take);
     // File > Render (MainComponentRender.cpp).
     void showRenderDialog (int presetIndex = -1);   // presetIndex: start from that render preset
     void renderPresetsChanged (const std::vector<RenderPreset>&);

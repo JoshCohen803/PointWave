@@ -29,7 +29,7 @@ std::shared_ptr<AudioDocument> MainComponent::activeDocPtr() const
 bool MainComponent::canEdit() const
 {
     auto* doc = activeDoc();
-    return ! multitrack && doc != nullptr && doc->isReady() && doc->processing.isEmpty() && ! previewing;
+    return ! multitrack && doc != nullptr && doc->isReady() && doc->processing.isEmpty() && ! previewing && punchDoc == nullptr;
 }
 
 bool MainComponent::anyUnsaved() const

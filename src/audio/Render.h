@@ -16,6 +16,7 @@ struct RenderSettings
     int mp3Kbps = 192;
     double sampleRate = 0.0;  // 0 = keep the source's rate (MP3 falls back to 44.1 kHz if it can't carry it)
     float loudness = 0.0f;    // LUFS target (e.g. -16), true peaks kept under -1 dBTP; 0 = leave the level alone
+    bool splitAtMarkers = false; // one file per section between markers
     ScotInfo scot;            // WO Automation tags (not saved with the settings)
 
     juce::String extension() const
@@ -36,4 +37,17 @@ std::shared_ptr<AudioData> renderSnapshot (const MixSnapshot&, std::atomic<float
 // Converts the rate if needed and writes the file. Background thread. Returns an error, or empty.
 juce::String renderToFile (const AudioData& audio, const RenderSettings&, const juce::File& target,
                            std::atomic<float>& progress, const std::function<bool()>& shouldCancel);
+
+// One file of a render split at markers: samples [start, end) of the source.
+struct RenderPart
+{
+    juce::int64 start = 0, end = 0;
+    juce::File file;
+    juce::String title; // "Show 02 - Intro"
+};
+
+// The parts of a render split at markers: the audio before the first marker (if it isn't at the
+// start), then from each marker to the next. Files are "<name> 01", "<name> 02 - <marker name>"...
+// in the target's folder, with its extension.
+std::vector<RenderPart> splitRender (const MarkerList& markers, juce::int64 length, const juce::File& target);
 } // namespace pointwave

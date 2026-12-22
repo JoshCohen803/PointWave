@@ -3,6 +3,7 @@
 
 #include "app/MainComponent.h"
 #include "app/CommandIDs.h"
+#include "edit/EditOps.h"
 #include "ui/RenderDialog.h"
 #include "util/TimeFormat.h"
 
@@ -81,6 +82,8 @@ void MainComponent::showRenderDialog (int presetIndex)
                              + " tracks, rendered exactly as you hear it (mute, solo, volume, pan)";
         request.sourceDetail = juce::String::fromUTF8 (request.sourceDetail.toRawUTF8());
         request.sourceRate = session.sampleRate;
+        request.markers = session.markers;
+        request.sourceLength = session.lengthInSamples();
         request.defaultName = name;
         defaultFolder = sessionFile.getParentDirectory();
         renderKey = "project:" + (sessionFile != juce::File() ? sessionFile.getFullPathName() : juce::String ("untitled"));
@@ -95,6 +98,8 @@ void MainComponent::showRenderDialog (int presetIndex)
                                + juce::String (doc->getSampleRate() / 1000.0, 1) + " kHz"
                                + (doc->envelope.isEmpty() ? "" : "  \xc2\xb7  with its volume envelope")).toRawUTF8());
         request.sourceRate = doc->getSampleRate();
+        request.markers = doc->markers;
+        request.sourceLength = doc->getNumSamples();
         request.defaultName = doc->file.getFileNameWithoutExtension();
         defaultFolder = doc->untitled ? juce::File() : doc->file.getParentDirectory();
         renderKey = "file:" + doc->file.getFullPathName();
@@ -137,13 +142,18 @@ void MainComponent::startRender (RenderSettings settings, juce::File target)
     std::shared_ptr<const MixSnapshot> mix;
     std::shared_ptr<const AudioData> data;
     std::shared_ptr<const Envelope> envelope;
+    MarkerList markers;
 
     if (multitrack)
+    {
         mix = makeMixSnapshot (session);
+        markers = session.markers;
+    }
     else if (auto* doc = activeDoc(); doc != nullptr && doc->isReady())
     {
         data = doc->data;
         envelope = envelopeOf (doc);
+        markers = doc->markers;
     }
     if (mix == nullptr && data == nullptr)
         return;
@@ -157,10 +167,11 @@ void MainComponent::startRender (RenderSettings settings, juce::File target)
     auto* cancelFlag = &shuttingDown;
     auto* progress = &renderProgress;
 
-    loader.addJob ([safeThis, mix, data, envelope, settings, target, cancelFlag, progress]
+    loader.addJob ([safeThis, mix, data, envelope, markers, settings, target, cancelFlag, progress]
     {
         auto cancelled = [cancelFlag] { return cancelFlag->load(); };
         juce::String error;
+        juce::StringArray written;
         try
         {
             std::shared_ptr<const AudioData> audio = data;
@@ -171,6 +182,28 @@ void MainComponent::startRender (RenderSettings settings, juce::File target)
 
             if (audio == nullptr)
                 error = "Cancelled";
+            else if (settings.splitAtMarkers && ! markers.isEmpty())
+            {
+                // One file per part. Each gets the loudness (and the WO title) on its own.
+                for (const auto& part : splitRender (markers, audio->numSamples, target))
+                {
+                    AudioData piece;
+                    piece.buffer = edit::copyRange (*audio, part.start, part.end - part.start);
+                    piece.sampleRate = audio->sampleRate;
+                    piece.numChannels = audio->numChannels;
+                    piece.numSamples = piece.buffer.getNumSamples();
+                    auto partSettings = settings;
+                    if (partSettings.format == RenderSettings::Format::woAutomation)
+                        partSettings.scot.title = part.title.substring (0, ScotInfo::maxTitle);
+                    error = renderToFile (piece, partSettings, part.file, *progress, cancelled);
+                    if (error.isNotEmpty())
+                    {
+                        error = part.file.getFileName() + ": " + error;
+                        break;
+                    }
+                    written.add (part.file.getFileName());
+                }
+            }
             else
                 error = renderToFile (*audio, settings, target, *progress, cancelled);
         }
@@ -182,7 +215,7 @@ void MainComponent::startRender (RenderSettings settings, juce::File target)
         if (cancelFlag->load())
             return;
 
-        juce::MessageManager::callAsync ([safeThis, error, target, settings]
+        juce::MessageManager::callAsync ([safeThis, error, target, settings, written]
         {
             auto* self = safeThis.getComponent();
             if (self == nullptr)
@@ -201,7 +234,7 @@ void MainComponent::startRender (RenderSettings settings, juce::File target)
             juce::NativeMessageBox::showForOptionsAsync (juce::MessageBoxOptions()
                                               .withIconType (juce::MessageBoxIconType::InfoIcon)
                                               .withTitle ("Render")
-                                              .withMessage ("Rendered " + target.getFileName() + "\n" + settings.describe()
+                                              .withMessage ((written.isEmpty() ? "Rendered " + target.getFileName() : "Rendered " + juce::String (written.size()) + " files: " + written[0] + (written.size() > 1 ? " ... " + written[written.size() - 1] : juce::String())) + "\n" + settings.describe()
                                                             + "\n\n" + target.getParentDirectory().getFullPathName())
                                               .withButton ("OK", 0)
                                               .withButton ("Show in Folder", 1)

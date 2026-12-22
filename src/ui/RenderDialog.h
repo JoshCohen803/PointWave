@@ -24,6 +24,8 @@ public:
         std::vector<RenderPreset> presets;
         int presetIndex = -1;          // start from this preset (File > Render Preset: ...)
         std::function<void (const std::vector<RenderPreset>&)> onPresetsChanged;
+        MarkerList markers;            // the source's markers (for Split at markers)
+        juce::int64 sourceLength = 0;  // in samples at sourceRate
     };
 
     RenderDialog (Request r, std::function<void (RenderSettings, juce::File)> onRenderChosen)
@@ -89,6 +91,13 @@ public:
         addAndMakeVisible (deletePreset);
         refreshPresets();
 
+        split.setButtonText ("One file per part, split at the " + juce::String (request.markers.size()) + (request.markers.size() == 1 ? " marker" : " markers"));
+        split.setToggleState (settings.splitAtMarkers && hasMarkers(), juce::dontSendNotification);
+        split.onClick = [this] { settings.splitAtMarkers = split.getToggleState(); repaint(); };
+        split.setTooltip ("Files are named <name> 01, <name> 02 - <marker name>... Each part gets the loudness on its own.");
+        addChildComponent (split);
+        split.setVisible (hasMarkers());
+
         browse.onClick = [this] { chooseFile(); };
         addAndMakeVisible (browse);
 
@@ -137,6 +146,8 @@ public:
 
         std::vector<std::pair<juce::Rectangle<int>, const char*>> labels { { presetLabel, "Preset" }, { loudnessLabel, "Loudness" }, { formatLabel, "Format" }, { qualityLabel, "Quality" },
                                                                            { rateLabel, "Sample rate" }, { nameLabel, "File name" } };
+        if (hasMarkers())
+            labels.push_back ({ splitLabel, "Markers" });
         if (isWo())
             labels.insert (labels.end(), { { titleLabel, "Title" }, { artistLabel, "Artist" }, { datesLabel, "Plays from" } });
         for (auto [area, text] : labels)
@@ -207,6 +218,8 @@ public:
         quality.setBounds (row (qualityLabel).removeFromLeft (300));
         rate.setBounds (row (rateLabel).removeFromLeft (300));
         loudness.setBounds (row (loudnessLabel).removeFromLeft (300));
+        if (hasMarkers())
+            split.setBounds (row (splitLabel));
         auto n = row (nameLabel);
         browse.setBounds (n.removeFromRight (96));
         n.removeFromRight (8);
@@ -241,6 +254,8 @@ private:
     }
 
     bool isWo() const { return settings.format == RenderSettings::Format::woAutomation; }
+    bool hasMarkers() const { return ! request.markers.isEmpty(); }
+    int extraHeight() const { return hasMarkers() ? 44 : 0; }
 
     void showLoudness()
     {
@@ -276,6 +291,7 @@ private:
             button->setToggleState (settings.format == f, juce::dontSendNotification);
         setFormat (settings.format);
         showLoudness();
+        split.setToggleState (settings.splitAtMarkers && hasMarkers(), juce::dontSendNotification);
         if (p.folder.isDirectory())
             request.folder = p.folder;
         deletePreset.setEnabled (true);
@@ -383,7 +399,7 @@ private:
 
         for (auto* e : { &title, &artist, &startDate, &endDate })
             e->setVisible (woFormat);
-        setSize (620, woFormat ? 658 : 488);
+        setSize (620, (woFormat ? 658 : 488) + extraHeight());
         readQuality();
         resized();
         repaint();
@@ -479,6 +495,31 @@ private:
             return;
 
         const auto file = target();
+        if (settings.splitAtMarkers && hasMarkers())
+        {
+            const auto parts = splitRender (request.markers, request.sourceLength, file);
+            const auto existing = std::count_if (parts.begin(), parts.end(), [] (const RenderPart& p) { return p.file.exists(); });
+            if (existing == 0)
+            {
+                finish (file);
+                return;
+            }
+            juce::Component::SafePointer<RenderDialog> safe (this);
+            juce::NativeMessageBox::showForOptionsAsync (juce::MessageBoxOptions()
+                                              .withIconType (juce::MessageBoxIconType::QuestionIcon)
+                                              .withTitle ("Render")
+                                              .withMessage (juce::String ((int) existing) + " of the " + juce::String ((int) parts.size())
+                                                            + " files already exist (" + parts.front().file.getFileName() + "...). Replace them?")
+                                              .withButton ("Replace", 1)
+                                              .withButton ("Cancel", 0)
+                                              .withAssociatedComponent (this),
+                                          [safe, file] (int result)
+            {
+                if (auto* self = safe.getComponent(); self != nullptr && result == 1)
+                    self->finish (file);
+            });
+            return;
+        }
         if (! file.exists())
         {
             finish (file);
@@ -503,7 +544,8 @@ private:
     void finish (const juce::File& file)
     {
         auto callback = onRender;
-        const auto chosen = settings;
+        auto chosen = settings;
+        chosen.splitAtMarkers = settings.splitAtMarkers && hasMarkers();
         close();
         if (callback)
             callback (chosen, file);
@@ -526,6 +568,7 @@ private:
     juce::TextButton browse { "Browse..." }, cancel { "Cancel" }, renderButton { "Render" };
     std::unique_ptr<juce::FileChooser> chooser;
     juce::Rectangle<int> presetLabel, loudnessLabel, formatLabel, qualityLabel, rateLabel, nameLabel, folderLine, noteLine,
-                         woHeading, titleLabel, artistLabel, datesLabel, datesTo, datesNote;
+                         woHeading, titleLabel, artistLabel, datesLabel, datesTo, datesNote, splitLabel;
+    juce::ToggleButton split;
 };
 } // namespace pointwave

@@ -2,6 +2,7 @@
 #include "edit/Markers.h"
 #include "audio/AudioWriter.h"
 #include "multitrack/SessionFile.h"
+#include "audio/Render.h"
 #include <iostream>
 
 namespace
@@ -84,6 +85,30 @@ int runMarkerTests()
                    && loaded.session.markers.items[0].name == "Break",
                "a session saves and loads its markers");
         dir.deleteRecursively();
+    }
+
+    {
+        // Splitting a render at markers.
+        MarkerList split;
+        split.add (0, "Open");
+        split.add (1000, "Guest: A/B");
+        split.add (2500, "Close");
+        split.add (9000, "Past the end");
+        const auto parts = splitRender (split, 4000, juce::File ("C:\\out\\Show.mp3"));
+        check (parts.size() == 3 && parts[0].start == 0 && parts[0].end == 1000 && parts[1].end == 2500 && parts[2].end == 4000,
+               "split at markers: one part per marker, the last runs to the end");
+        check (parts[0].file.getFileName() == "Show 01 - Open.mp3" && parts[1].file.getFileName() == "Show 02 - Guest AB.mp3",
+               "  parts are numbered and named after their markers (" + parts[1].file.getFileName() + ")");
+
+        MarkerList later;
+        later.add (1000, "Intro");
+        const auto two = splitRender (later, 4000, juce::File ("C:\\out\\Show.wav"));
+        check (two.size() == 2 && two[0].file.getFileName() == "Show 01.wav" && two[1].file.getFileName() == "Show 02 - Intro.wav",
+               "  audio before the first marker is a part of its own");
+
+        RenderSettings s;
+        s.splitAtMarkers = true;
+        check (RenderSettings::fromString (s.toString()).splitAtMarkers, "  the split choice is saved with the render settings");
     }
 
     std::cout << (failures == 0 ? "all marker checks passed\n" : "SOME MARKER CHECKS FAILED\n");

@@ -10,20 +10,22 @@ juce::String RenderSettings::describe() const
 {
     const auto level = loudness < 0.0f ? ", " + juce::String (loudness, 0) + " LUFS" : juce::String();
     if (format == Format::woAutomation)
-        return "WO Automation WAV, 16-bit, 44.1 kHz stereo" + level;
+        return "WO Automation WAV, 16-bit, 44.1 kHz stereo" + level + (splitAtMarkers ? ", split at markers" : "");
     juce::String s = format == Format::mp3  ? "MP3, " + juce::String (mp3Kbps) + " kbps"
                    : format == Format::flac ? "FLAC, " + juce::String (bitsPerSample) + "-bit"
                    : "WAV, " + (bitsPerSample == 32 ? juce::String ("32-bit float") : juce::String (bitsPerSample) + "-bit");
     s << ", " << (sampleRate > 0.0 ? juce::String (sampleRate / 1000.0, sampleRate == 44100.0 ? 1 : 0) + " kHz"
                                    : juce::String ("source rate"));
     s << level;
+    if (splitAtMarkers)
+        s << ", split at markers";
     return s;
 }
 
 juce::String RenderSettings::toString() const
 {
     const char* f = format == Format::mp3 ? "mp3" : format == Format::woAutomation ? "wo" : format == Format::flac ? "flac" : "wav";
-    return juce::String (f) + ";" + juce::String (bitsPerSample) + ";" + juce::String (mp3Kbps) + ";" + juce::String (sampleRate, 0) + ";" + juce::String (loudness, 1);
+    return juce::String (f) + ";" + juce::String (bitsPerSample) + ";" + juce::String (mp3Kbps) + ";" + juce::String (sampleRate, 0) + ";" + juce::String (loudness, 1) + ";" + (splitAtMarkers ? "split" : "whole");
 }
 
 RenderSettings RenderSettings::fromString (const juce::String& text)
@@ -37,6 +39,7 @@ RenderSettings RenderSettings::fromString (const juce::String& text)
         s.mp3Kbps = juce::jlimit (64, 320, parts[2].getIntValue());
         s.sampleRate = juce::jmax (0.0, parts[3].getDoubleValue());
         s.loudness = parts.size() >= 5 ? juce::jlimit (-40.0f, 0.0f, parts[4].getFloatValue()) : 0.0f;
+        s.splitAtMarkers = parts.size() >= 6 && parts[5] == "split";
     }
     return s;
 }
@@ -116,5 +119,39 @@ juce::String renderToFile (const AudioData& audio, const RenderSettings& setting
                                                                            : settings.bitsPerSample;
     options.dither = options.bitsPerSample == 16;
     return saveAudioFile (*source, target, options, progress, shouldCancel);
+}
+} // namespace pointwave
+
+namespace pointwave
+{
+std::vector<RenderPart> splitRender (const MarkerList& markers, juce::int64 length, const juce::File& target)
+{
+    std::vector<juce::int64> starts { 0 };
+    std::vector<juce::String> names { {} };
+    for (const auto& m : markers.items)
+    {
+        if (m.position <= 0)
+        {
+            names[0] = m.name; // a marker at the very start names the first part
+            continue;
+        }
+        if (m.position >= length || m.position == starts.back())
+            continue;
+        starts.push_back (m.position);
+        names.push_back (m.name);
+    }
+
+    std::vector<RenderPart> parts;
+    const auto base = target.getFileNameWithoutExtension();
+    for (size_t i = 0; i < starts.size(); ++i)
+    {
+        RenderPart p;
+        p.start = starts[i];
+        p.end = i + 1 < starts.size() ? starts[i + 1] : length;
+        p.title = base + " " + juce::String ((int) i + 1).paddedLeft ('0', 2) + (names[i].isNotEmpty() ? " - " + names[i] : juce::String());
+        p.file = target.getSiblingFile (juce::File::createLegalFileName (p.title) + target.getFileExtension());
+        parts.push_back (p);
+    }
+    return parts;
 }
 } // namespace pointwave

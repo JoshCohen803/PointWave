@@ -49,6 +49,13 @@ public:
     juce::int64 getPosition() const noexcept      { return (juce::int64) reportedPos.load(); }
     bool consumeReachedEnd() noexcept             { return reachedEnd.exchange (false); }
 
+    // While playing: the position (source or session samples) heard at wall-clock time ms
+    // (juce::Time::getMillisecondCounterHiRes), allowing for the output latency. Lines up recordings.
+    double positionHeardAt (double ms) const noexcept
+    {
+        return reportedPos.load() + (ms - reportedTimeMs.load() - outputLatencyMs.load()) * 0.001 * reportedRate.load();
+    }
+
     // Live loudness of what has played since playback started (LUFS).
     float getLiveShortTerm() const noexcept       { return liveShortTerm.load(); }
     float getLiveMomentary() const noexcept       { return liveMomentary.load(); }
@@ -112,6 +119,7 @@ private:
     std::atomic<bool> playing { false }, reachedEnd { false }, loopEnabled { false }, deviceRunning { false };
     std::atomic<juce::int64> seekRequest { -1 }, endPos { 0 }, loopStart { 0 }, loopEnd { 0 };
     std::atomic<double> reportedPos { 0.0 }, deviceRate { 44100.0 };
+    std::atomic<double> reportedTimeMs { 0.0 }, reportedRate { 0.0 }, outputLatencyMs { 0.0 };
     std::atomic<juce::uint64> callbackCount { 0 };
     std::atomic<float> peakLevel[2] {}, rmsLevel[2] {};
 

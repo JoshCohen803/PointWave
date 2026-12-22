@@ -80,6 +80,7 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> area, juce::
         case Icon::play:        pen.tri (7.0f, 4.5f, 19.5f, 12.0f, 7.0f, 19.5f); break;
         case Icon::pause:       pen.roundRect (6.0f, 5.0f, 4.0f, 14.0f, 1.2f, true); pen.roundRect (14.0f, 5.0f, 4.0f, 14.0f, 1.2f, true); break;
         case Icon::stop:        pen.roundRect (6.0f, 6.0f, 12.0f, 12.0f, 2.2f, true); break;
+        case Icon::record:      { const auto c = pen.p (12.0f, 12.0f); const auto rad = pen.u (6.5f); g.fillEllipse (c.x - rad, c.y - rad, 2.0f * rad, 2.0f * rad); break; }
         case Icon::rewind:      pen.tri (12.0f, 6.0f, 12.0f, 18.0f, 3.0f, 12.0f); pen.tri (21.0f, 6.0f, 21.0f, 18.0f, 12.0f, 12.0f); break;
         case Icon::fastForward: pen.tri (3.0f, 6.0f, 12.0f, 12.0f, 3.0f, 18.0f); pen.tri (12.0f, 6.0f, 21.0f, 12.0f, 12.0f, 18.0f); break;
         case Icon::toStart:     pen.roundRect (5.0f, 6.0f, 2.6f, 12.0f, 1.0f, true); pen.tri (19.0f, 6.0f, 19.0f, 18.0f, 9.0f, 12.0f); break;

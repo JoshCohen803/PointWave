@@ -71,7 +71,9 @@ public:
             g.fillRoundedRectangle (r.reduced (1.0f), theme::radius);
         }
 
-        const auto colour = ! isEnabled() ? theme::iconDisabled : (getToggleState() ? theme::accent : theme::icon);
+        auto colour = ! isEnabled() ? theme::iconDisabled : (getToggleState() ? theme::accent : theme::icon);
+        if (icon == Icon::record && isEnabled())
+            colour = theme::cursor;   // record is always red (logo red)
         const auto size = juce::jmin (r.getWidth(), r.getHeight()) * iconScale;
         drawIcon (g, icon, r.withSizeKeepingCentre (size, size), colour);
     }

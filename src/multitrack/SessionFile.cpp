@@ -64,6 +64,8 @@ juce::String saveSessionFile (Session& session, const juce::File& target)
         t->setAttribute ("pan", track.pan);
         t->setAttribute ("mute", track.mute);
         t->setAttribute ("solo", track.solo);
+        t->setAttribute ("armed", track.armed);
+        t->setAttribute ("input", track.input.toString());
 
         for (const auto& clip : track.clips)
         {
@@ -142,6 +144,8 @@ LoadedSession loadSessionFile (const juce::File& file, const std::function<bool(
         track.pan = (float) t->getDoubleAttribute ("pan", 0.0);
         track.mute = t->getBoolAttribute ("mute", false);
         track.solo = t->getBoolAttribute ("solo", false);
+        track.armed = t->getBoolAttribute ("armed", false);
+        track.input = RecordInput::fromString (t->getStringAttribute ("input", "1"));
 
         for (auto* c : t->getChildWithTagNameIterator ("Clip"))
         {

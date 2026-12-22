@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.24)
 # The ONE version number for PointWave. The app, the installer and the git
 # tag (vX.Y.Z) all come from this. See RELEASING.md.
 # ---------------------------------------------------------------------------
-project(PointWave VERSION 6.7.0 LANGUAGES C CXX)
+project(PointWave VERSION 6.8.0 LANGUAGES C CXX)
 
 # GitHub "owner/repo" the in-app updater checks for new releases.
 set(POINTWAVE_GITHUB_REPO "JoshCohen803/PointWave")
@@ -44,6 +44,7 @@ target_sources(PointWave PRIVATE
     src/app/MainComponentMultitrack.cpp
     src/app/MainComponentRender.cpp
     src/app/MainComponentClips.cpp
+    src/app/MainComponentRecord.cpp
     src/multitrack/Session.cpp
     src/multitrack/SessionFile.cpp
     src/plugins/PluginHost.cpp
@@ -67,6 +68,7 @@ target_sources(PointWave PRIVATE
     src/platform/Mp3Encoder.cpp
     src/audio/Render.cpp
     src/audio/ScotChunk.cpp
+    src/audio/Recorder.cpp
     src/update/UpdateManager.cpp)
 
 target_include_directories(PointWave PRIVATE src)

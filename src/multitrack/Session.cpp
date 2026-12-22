@@ -120,6 +120,32 @@ int splitClip (Track& track, int clipIndex, double seconds)
     return findClip (track, rightPart);
 }
 
+void clearRange (Track& track, double from, double to)
+{
+    if (to <= from)
+        return;
+    for (int i = (int) track.clips.size() - 1; i >= 0; --i)
+    {
+        auto& c = track.clips[(size_t) i];
+        if (c.end() <= from || c.start >= to)
+            continue;
+        if (c.start >= from && c.end() <= to)
+            track.clips.erase (track.clips.begin() + i);
+        else if (c.start < from && c.end() > to)
+        {
+            const auto left = c;                              // (found again after the split re-sorts)
+            splitClip (track, i, to);                         // keeps the part after the range
+            if (const int l = findClip (track, left); l >= 0)
+                trimClipEnd (track.clips[(size_t) l], from);  // and the part before it
+        }
+        else if (c.start < from)
+            trimClipEnd (c, from);
+        else
+            trimClipStart (c, to);
+    }
+    sortClips (track);
+}
+
 void trimClipStart (Clip& clip, double seconds)
 {
     if (clip.data == nullptr)

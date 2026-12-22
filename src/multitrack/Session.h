@@ -2,6 +2,7 @@
 
 #include "audio/AudioData.h"
 #include "edit/Envelope.h"
+#include "audio/RecordInput.h"
 
 namespace pointwave
 {
@@ -73,6 +74,8 @@ struct Track
     float gainDb = 0.0f;   // minGainDb and below is silence
     float pan = 0.0f;      // -1 (left) .. +1 (right)
     bool mute = false, solo = false;
+    bool armed = false;    // records when Record is pressed in multitrack
+    RecordInput input;     // which input it records
 
     static constexpr float minGainDb = -60.0f, maxGainDb = 12.0f;
 };
@@ -97,6 +100,9 @@ void updateAutoCrossfades (Track&);
 // Splits the clip at 'seconds' (timeline). Returns the index of the right-hand part, or -1 if
 // that time isn't inside the clip.
 int splitClip (Track&, int clipIndex, double seconds);
+// Empties [from, to) on the track: clips inside go, clips across an edge are trimmed or split.
+// Recording uses it so a take replaces what was under it (a punch-in).
+void clearRange (Track&, double from, double to);
 // Moves the clip's start or end to 'seconds' (timeline), within the audio it has.
 void trimClipStart (Clip&, double seconds);
 void trimClipEnd (Clip&, double seconds);

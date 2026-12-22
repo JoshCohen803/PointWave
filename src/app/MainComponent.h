@@ -6,6 +6,8 @@
 #include "plugins/PluginHost.h"
 #include "audio/PlaybackEngine.h"
 #include "audio/Render.h"
+#include "audio/Recorder.h"
+#include "ui/RecordingPanel.h"
 #include "ui/FileList.h"
 #include "ui/LevelMeter.h"
 #include "ui/OutputPanel.h"
@@ -112,6 +114,19 @@ private:
     void pushEnvelopeEdit (AudioDocument&, const juce::String& name, const Envelope& before);
     void clearEnvelope();
     void applyEnvelopeToAudio();
+    // Recording (MainComponentRecord.cpp).
+    void toggleRecording();
+    void startRecording();
+    void stopRecording();
+    void updateRecording();
+    struct ActiveTake
+    {
+        int track = -1;   // multitrack track, or -1 (Waveform view: a new file)
+        juce::File file;
+    };
+    std::vector<ActiveTake> activeTakes;
+    double recordStartSeconds = 0.0;
+    bool recordStartKnown = false;
     // File > Render (MainComponentRender.cpp).
     void showRenderDialog();
     void startRender (RenderSettings settings, juce::File target);
@@ -147,8 +162,8 @@ private:
     void undoSession();
     void redoSession();
     void sessionEdited();
-    void addClip (const AudioDocument& doc, int track, double start);
-    void addClip (Clip clip, int track);
+    void addClip (const AudioDocument& doc, int track, double start, bool replaceUnder = false);   // replaceUnder: a recorded take (punch-in)
+    void addClip (Clip clip, int track, bool replaceUnder = false);
     void openSession (const juce::File& file);
     void saveSession (bool askForName, std::function<void (bool)> onDone = {});
     bool isSessionModified() const;
@@ -206,6 +221,8 @@ private:
     juce::ApplicationProperties appProperties;
     juce::AudioFormatManager formatManager;
     PlaybackEngine engine;
+    Recorder recorder;
+    RecordingPanel recordingPanel { recorder };
     UpdateManager updates { POINTWAVE_VERSION, POINTWAVE_GITHUB_REPO };
 
     std::vector<std::shared_ptr<AudioDocument>> docs;
@@ -229,6 +246,7 @@ private:
         std::weak_ptr<AudioDocument> doc; // still loading
         int track = -1;
         double start = 0.0;
+        bool replaceUnder = false;
     };
     std::vector<PendingClip> pendingClips;
     bool sessionDiscardConfirmed = false;

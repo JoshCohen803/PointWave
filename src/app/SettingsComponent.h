@@ -4,11 +4,12 @@
 #include "update/UpdateManager.h"
 #include "plugins/PluginHost.h"
 #include "platform/NativeWindow.h"
+#include "ui/RecordingSettingsPage.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 
 namespace pointwave
 {
-// Settings > Audio: the Windows output device.
+// Settings > Audio: the Windows output device (recording has its own tab).
 class AudioSettingsPage final : public juce::Component
 {
 public:
@@ -259,7 +260,7 @@ class SettingsComponent final : public juce::Component
 {
 public:
     SettingsComponent (juce::AudioDeviceManager& deviceManager, UpdateManager& updates, juce::PropertiesFile& props,
-                       std::function<void (bool)> setDarkTheme, PluginHost& plugins)
+                       std::function<void (bool)> setDarkTheme, PluginHost& plugins, Recorder& recorder)
     {
         tabs.setTabBarDepth (36);
         tabs.setOutline (0);
@@ -267,6 +268,7 @@ public:
         tabs.addTab ("Updates", theme::windowBg, new UpdateSettingsPage (updates, props), true);
         tabs.addTab ("Appearance", theme::windowBg, new AppearanceSettingsPage (std::move (setDarkTheme), props), true);
         tabs.addTab ("Plugins", theme::windowBg, new PluginSettingsPage (plugins, props), true);
+        tabs.addTab ("Recording", theme::windowBg, new RecordingSettingsPage (recorder, props), true);   // last: callers open tabs by index
         addAndMakeVisible (tabs);
         setSize (720, 520);
     }
@@ -281,9 +283,9 @@ public:
 
     static void show (juce::AudioDeviceManager& deviceManager, UpdateManager& updates,
                       juce::PropertiesFile& props, juce::Component* parent, int initialTab,
-                      std::function<void (bool)> setDarkTheme, PluginHost& plugins)
+                      std::function<void (bool)> setDarkTheme, PluginHost& plugins, Recorder& recorder)
     {
-        auto* content = new SettingsComponent (deviceManager, updates, props, std::move (setDarkTheme), plugins);
+        auto* content = new SettingsComponent (deviceManager, updates, props, std::move (setDarkTheme), plugins, recorder);
         content->tabs.setCurrentTabIndex (initialTab);
 
         juce::DialogWindow::LaunchOptions options;

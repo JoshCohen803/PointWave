@@ -84,6 +84,9 @@ enum CommandIDs : int
     viewTallerTracks,
     viewShorterTracks,
     clipClearEnvelope,
+
+    // Recording (6.8)
+    transportRecord,
 };
 
 // Effects > (built-in effect N) is effectBase + N (index into builtInEffects()).

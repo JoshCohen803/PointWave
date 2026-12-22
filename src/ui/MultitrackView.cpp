@@ -28,6 +28,31 @@ juce::String panText (double pan)
 
 // --- Track header --------------------------------------------------------------------
 
+// The track's record-arm button: click arms, right-click chooses the input.
+class ArmButton final : public juce::TextButton
+{
+public:
+    ArmButton() : juce::TextButton ("R") {}
+    std::function<void()> onRightClick;
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu())
+        {
+            if (onRightClick)
+                onRightClick();
+            return;
+        }
+        juce::TextButton::mouseDown (e);
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (! e.mods.isPopupMenu())
+            juce::TextButton::mouseUp (e);
+    }
+};
+
 class MultitrackView::TrackHeader final : public juce::Component
 {
 public:
@@ -52,7 +77,7 @@ public:
         name.setInterceptsMouseClicks (false, false);
         addAndMakeVisible (name);
 
-        for (auto* b : { &mute, &solo })
+        for (auto* b : std::initializer_list<juce::Button*> { &mute, &solo, &arm })
         {
             b->setClickingTogglesState (false);
             b->setWantsKeyboardFocus (false);
@@ -63,6 +88,15 @@ public:
         solo.setTooltip ("Solo");
         mute.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffe0a030));
         solo.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff3aa860));
+        arm.setColour (juce::TextButton::buttonOnColourId, theme::cursor);
+        arm.onClick = [this]
+        {
+            owner.beginEdit (track().armed ? "Disarm Track" : "Arm Track for Recording");
+            track().armed = ! track().armed;
+            owner.edited();
+            refresh();
+        };
+        arm.onRightClick = [this] { chooseInput(); };
         mute.onClick = [this]
         {
             owner.beginEdit (track().mute ? "Unmute Track" : "Mute Track");
@@ -118,6 +152,9 @@ public:
         name.setText (t.name, juce::dontSendNotification);
         mute.setToggleState (t.mute, juce::dontSendNotification);
         solo.setToggleState (t.solo, juce::dontSendNotification);
+        arm.setToggleState (t.armed, juce::dontSendNotification);
+        arm.setColour (juce::TextButton::buttonOnColourId, theme::cursor);
+        arm.setTooltip ((t.armed ? "Armed: records " : "Arm for recording: ") + t.input.describe() + ". Right-click to choose the input.");
         volume.setValue (t.gainDb, juce::dontSendNotification);
         pan.setValue (t.pan, juce::dontSendNotification);
         volume.updateText();
@@ -150,7 +187,7 @@ public:
         auto r = getLocalBounds().reduced (12, 8).withTrimmedLeft (2);
         r.removeFromTop (24);
         auto row = r.removeFromTop (26);
-        row.removeFromLeft (2 * 28 + 4 + 10);
+        row.removeFromLeft (3 * 28 + 2 * 4 + 10);
         g.drawText ("Pan " + panText (track().pan), row.removeFromLeft (50), juce::Justification::centredLeft);
         r.removeFromTop (4);
         g.drawText ("Vol", r.removeFromTop (26).removeFromLeft (28), juce::Justification::centredLeft);
@@ -167,6 +204,8 @@ public:
         mute.setBounds (row.removeFromLeft (28).reduced (0, 2));
         row.removeFromLeft (4);
         solo.setBounds (row.removeFromLeft (28).reduced (0, 2));
+        row.removeFromLeft (4);
+        arm.setBounds (row.removeFromLeft (28).reduced (0, 2));
 
         // Short tracks: mute, solo and volume on one row, no pan.
         pan.setVisible (! compact());
@@ -202,6 +241,28 @@ public:
 private:
     Track& track() const { return owner.session.tracks[(size_t) index]; }
 
+    void chooseInput()
+    {
+        juce::PopupMenu menu;
+        menu.addSectionHeader ("Record from");
+        const auto choices = RecordInput::choices (owner.inputChannels);
+        int id = 1;
+        for (auto& in : choices)
+            menu.addItem (id++, in.describe(), true, in == track().input);
+        juce::Component::SafePointer<TrackHeader> safe (this);
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&arm), [safe, choices] (int result)
+        {
+            auto* self = safe.getComponent();
+            if (self == nullptr || result <= 0)
+                return;
+            self->owner.beginEdit ("Track Input");
+            self->track().input = choices[(size_t) result - 1];
+            self->track().armed = true;
+            self->owner.edited();
+            self->refresh();
+        });
+    }
+
     void setupSlider (juce::Slider& s, double min, double max, double step, double reset, const juce::String&)
     {
         s.setSliderStyle (juce::Slider::LinearHorizontal);
@@ -233,6 +294,7 @@ private:
     MultitrackView& owner;
     juce::Label name;
     juce::TextButton mute { "M" }, solo { "S" };
+    ArmButton arm;
     IconButton remove { "Remove track", Icon::close };
     juce::Slider volume, pan;
     juce::Slider* draggingSlider = nullptr;
@@ -1282,6 +1344,40 @@ void MultitrackView::paint (juce::Graphics& g)
             g.fillRoundedRectangle (lane.withLeft ((int) x).toFloat().reduced (0.0f, 4.0f), theme::radius);
             g.setColour (theme::accent);
             g.fillRect (x - 1.0f, (float) lane.getY(), 2.0f, (float) lane.getHeight());
+        }
+
+        // Takes being recorded: red clips that grow, with their live waveform.
+        for (const auto& take : liveTakes)
+        {
+            if (take.track < 0 || take.track >= (int) session.tracks.size())
+                continue;
+            const auto lane = laneBounds (take.track).reduced (0, 4);
+            const auto x1 = xForSeconds (take.start), x2 = xForSeconds (take.start + take.seconds);
+            juce::Rectangle<float> box (x1, (float) lane.getY(), juce::jmax (2.0f, x2 - x1), (float) lane.getHeight());
+            g.setColour (theme::cursor.withAlpha (0.22f));
+            g.fillRoundedRectangle (box, 6.0f);
+            g.setColour (theme::cursor.withAlpha (0.9f));
+            g.fillRoundedRectangle (box.withHeight ((float) titleHeight), 6.0f);
+            g.setColour (juce::Colours::white);
+            g.setFont (theme::semiboldFont (13.0f));
+            g.drawText ("Recording  " + formatTimeShort (take.seconds, 1), box.withHeight ((float) titleHeight).reduced (8.0f, 0.0f),
+                        juce::Justification::centredLeft, true);
+
+            auto wave = box.withTrimmedTop ((float) titleHeight + 2.0f).reduced (0.0f, 2.0f);
+            const float mid = wave.getCentreY(), half = wave.getHeight() * 0.5f;
+            g.setColour (theme::cursor.brighter (0.4f));
+            const int firstX = (int) juce::jmax ((float) lanesArea.getX(), box.getX());
+            const int lastX = (int) juce::jmin ((float) lanesArea.getRight(), box.getRight());
+            for (int x = firstX; x < lastX; ++x)
+            {
+                const auto from = (secondsForX ((float) x) - take.start) / take.secondsPerPeak;
+                const auto to = (secondsForX ((float) x + 1.0f) - take.start) / take.secondsPerPeak;
+                float p = 0.0f;
+                for (int i = juce::jmax (0, (int) from); i < juce::jmin (take.numPeaks, juce::jmax ((int) from + 1, (int) to)); ++i)
+                    p = juce::jmax (p, take.peaks[i]);
+                const auto h = juce::jmax (0.5f, juce::jmin (1.0f, p) * half);
+                g.fillRect ((float) x, mid - h, 1.0f, 2.0f * h);
+            }
         }
 
         // Cursor and playhead

@@ -173,6 +173,7 @@ void PlaybackEngine::timerCallback()
 void PlaybackEngine::audioDeviceAboutToStart (juce::AudioIODevice* device)
 {
     deviceRate.store (device->getCurrentSampleRate());
+    outputLatencyMs.store (1000.0 * (device->getOutputLatencyInSamples() + device->getCurrentBufferSizeSamples()) / juce::jmax (1.0, device->getCurrentSampleRate()));
     liveMeter.prepare (device->getCurrentSampleRate(), 2, false); // callbacks aren't running yet
     resetLiveMeter.store (true);
     deviceRunning.store (true);
@@ -358,6 +359,8 @@ void PlaybackEngine::audioDeviceIOCallbackWithContext (const float* const*, int,
         }
 
         reportedPos.store (position);
+        reportedTimeMs.store (juce::Time::getMillisecondCounterHiRes());
+        reportedRate.store (ratio * playSpeed * deviceRate.load());
 
         // Live loudness of the output (no allocation: the meter was prepared up front).
         if (resetLiveMeter.exchange (false))

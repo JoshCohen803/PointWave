@@ -44,7 +44,9 @@ public:
             {
                 const auto state = text.toLowerCase();
                 auto dot = theme::textDim;
-                if (state.startsWith ("playing") || state.startsWith ("previewing"))
+                if (state.startsWith ("recording"))
+                    dot = theme::cursor;
+                else if (state.startsWith ("playing") || state.startsWith ("previewing"))
                     dot = theme::playingDot;
                 else if (state.contains ("saving") || state.contains ("applying") || state.contains ("loading") || state.contains ("opening"))
                     dot = theme::infoGlyph;

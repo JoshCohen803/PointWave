@@ -348,6 +348,25 @@ int runMultitrackTests()
         dir.deleteRecursively();
     }
 
+    {
+        std::cout << "Recording over clips (punch-in)\n";
+        // One long clip 0-10 s: recording 3-5 s splits it around the take.
+        auto t = track (constant (44100.0, 1, 10.0, 0.5f), 0.0);
+        clearRange (t, 3.0, 5.0);
+        check (t.clips.size() == 2 && near ((float) t.clips[0].end(), 3.0f) && near ((float) t.clips[1].start, 5.0f)
+                   && near ((float) t.clips[1].end(), 10.0f),
+               "a take inside a clip splits it (0-3 and 5-10 left)");
+
+        // Clips across the edges are trimmed; one inside goes.
+        auto u = track (constant (44100.0, 1, 2.0, 0.5f), 0.0);     // 0-2
+        u.clips.push_back (track (constant (44100.0, 1, 1.0, 0.5f), 2.5).clips[0]);   // 2.5-3.5, inside
+        u.clips.push_back (track (constant (44100.0, 1, 3.0, 0.5f), 3.8).clips[0]);   // 3.8-6.8
+        clearRange (u, 1.0, 4.0);
+        check (u.clips.size() == 2 && near ((float) u.clips[0].end(), 1.0f) && near ((float) u.clips[1].start, 4.0f)
+                   && near ((float) u.clips[1].end(), 6.8f),
+               "edges trimmed (0-1, 4-6.8), the clip inside removed");
+    }
+
     std::cout << (failures == 0 ? "all multitrack checks passed\n" : "SOME MULTITRACK CHECKS FAILED\n");
     return failures;
 }

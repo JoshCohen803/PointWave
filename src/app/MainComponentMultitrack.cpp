@@ -168,7 +168,7 @@ void MainComponent::sessionEdited()
     updateStatus();
 }
 
-void MainComponent::addClip (const AudioDocument& doc, int track, double start)
+void MainComponent::addClip (const AudioDocument& doc, int track, double start, bool replaceUnder)
 {
     if (! doc.isReady())
         return;
@@ -183,15 +183,15 @@ void MainComponent::addClip (const AudioDocument& doc, int track, double start)
         clip.file = doc.file;
         clip.fileTime = doc.file.getLastModificationTime();
     }
-    addClip (std::move (clip), track);
+    addClip (std::move (clip), track, replaceUnder);
 }
 
-void MainComponent::addClip (Clip clip, int track)
+void MainComponent::addClip (Clip clip, int track, bool replaceUnder)
 {
     if (clip.data == nullptr || clip.data->numSamples <= 0)
         return;
 
-    pushSessionUndo ("Add Clip");
+    pushSessionUndo (replaceUnder ? "Record" : "Add Clip");
 
     if (session.sampleRate <= 0.0 || ! session.hasClips())
         session.sampleRate = clip.data->sampleRate;
@@ -207,6 +207,8 @@ void MainComponent::addClip (Clip clip, int track)
     clip.start = juce::jmax (0.0, clip.start);
 
     auto& t = session.tracks[(size_t) track];
+    if (replaceUnder)
+        clearRange (t, clip.start, clip.end());
     t.clips.push_back (clip);
     sortClips (t);
     updateAutoCrossfades (t);
@@ -227,7 +229,7 @@ void MainComponent::addPendingClips (const std::shared_ptr<AudioDocument>& doc)
             const auto pending = *it;
             it = pendingClips.erase (it);
             if (pendingDoc != nullptr && pendingDoc->isReady())
-                addClip (*pendingDoc, pending.track, pending.start);
+                addClip (*pendingDoc, pending.track, pending.start, pending.replaceUnder);
         }
         else
         {

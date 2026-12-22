@@ -42,11 +42,18 @@ public:
         play.setTooltip (isPlaying ? "Stop (Space)" : "Play (Space)");
     }
 
+    void setRecording (bool isRecording)
+    {
+        record.setToggleState (isRecording, juce::dontSendNotification);
+        record.setTooltip (isRecording ? "Stop recording (R or Space)" : "Record (R)");
+    }
+
     IconButton open        { "Open (Ctrl+O)", Icon::open };
     IconButton save        { "Save (Ctrl+S)", Icon::save };
     IconButton render      { "Render to WAV, FLAC or MP3 (Ctrl+Alt+R)", Icon::render };
     IconButton undo        { "Undo (Ctrl+Z)", Icon::undo };
     IconButton redo        { "Redo (Ctrl+Y)", Icon::redo };
+    IconButton record      { "Record (R)", Icon::record };
     IconButton toStart     { "Go to start (Home)", Icon::toStart };
     IconButton rewind      { "Back 5 seconds (Ctrl+Left)", Icon::rewind };
     IconButton play        { "Play (Space)", Icon::play };
@@ -126,7 +133,7 @@ public:
         // Transport capsule
         const int capsuleStart = r.getX();
         r.removeFromLeft (8);
-        for (auto* b : { &toStart, &rewind })
+        for (auto* b : { &record, &toStart, &rewind })
             place (*b, 36, 36);
         r.removeFromLeft (4);
         place (play, 48, 48);
@@ -160,7 +167,7 @@ public:
 private:
     std::vector<juce::Button*> allButtons()
     {
-        return { &open, &save, &render, &undo, &redo, &toStart, &rewind, &play, &fastForward, &toEnd, &loop,
+        return { &open, &save, &render, &undo, &redo, &record, &toStart, &rewind, &play, &fastForward, &toEnd, &loop,
                  &zoomIn, &zoomOut, &zoomFit, &settings, &envelope };
     }
 

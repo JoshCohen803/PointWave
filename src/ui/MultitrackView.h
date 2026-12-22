@@ -73,6 +73,18 @@ public:
     std::function<void (ClipRef clip, double seconds)> onContextMenu;   // right-click (clip -1: empty lane)
     std::function<void (ClipRef clip)> onClipDoubleClicked;
 
+    // Recording: the input's channel count (for the tracks' input menus), and the takes being
+    // recorded, drawn as growing red clips with their live waveform (peaks stay owned by the caller).
+    int inputChannels = 2;
+    struct LiveTake
+    {
+        int track = 0;
+        double start = 0.0, seconds = 0.0, secondsPerPeak = 1.0;
+        const float* peaks = nullptr;
+        int numPeaks = 0;
+    };
+    void setLiveTakes (std::vector<LiveTake> takes) { liveTakes = std::move (takes); repaint(); }
+
     static juce::String docDragPrefix() { return "pointwave-doc:"; }
 
     void paint (juce::Graphics&) override;
@@ -134,6 +146,8 @@ private:
     Hit hitTest (juce::Point<int>) const;
     juce::Rectangle<float> clipBox (const Clip&, juce::Rectangle<int> lane) const;
     void setDragInfo (const juce::String& text, juce::Point<int> at);
+
+    std::vector<LiveTake> liveTakes;
 
     void beginEdit (const juce::String& name) { if (onBeginEdit) onBeginEdit (name); }
     void edited()                             { if (onEdited) onEdited(); }

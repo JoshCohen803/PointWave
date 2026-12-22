@@ -52,6 +52,7 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
     addAndMakeVisible (toolbar);
     addAndMakeVisible (fileList);
     addAndMakeVisible (waveform);
+    addChildComponent (recordingPanel);
     addAndMakeVisible (meter);
     addAndMakeVisible (outputPanel);
     addAndMakeVisible (statusBar);
@@ -66,6 +67,7 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
     bind (toolbar.toStart, CommandIDs::transportGoToStart);
     bind (toolbar.rewind, CommandIDs::transportRewind);
     bind (toolbar.play, CommandIDs::transportPlayStop);
+    bind (toolbar.record, CommandIDs::transportRecord);
     bind (toolbar.stop, CommandIDs::transportStop);
     bind (toolbar.fastForward, CommandIDs::transportFastForward);
     bind (toolbar.toEnd, CommandIDs::transportGoToEnd);
@@ -197,6 +199,7 @@ void MainComponent::resized()
     sideSplitter.setBounds (r.removeFromRight (10));
     waveform.setBounds (r);
     multitrackView.setBounds (r);
+    recordingPanel.setBounds (r);
 }
 
 void MainComponent::updateViewButtons()
@@ -456,6 +459,11 @@ void MainComponent::showOpenDialog()
 
 void MainComponent::togglePlay()
 {
+    if (recorder.isRecording())
+    {
+        stopRecording();
+        return;
+    }
     if (engine.isPlaying())
         stopPlayback();
     else
@@ -693,6 +701,14 @@ void MainComponent::timerCallback()
 
     float peak[2], rms[2];
     engine.getAndResetLevels (peak, rms);
+    if (recorder.isRecording())
+    {
+        // While recording the meters show the input.
+        recorder.getAndResetLevels (peak);
+        rms[0] = peak[0] * 0.7f;
+        rms[1] = peak[1] * 0.7f;
+        updateRecording();
+    }
     meter.push (peak, rms, dt);
 
     if (std::any_of (docs.begin(), docs.end(), [] (const auto& d) { return d->loading || d->saving || d->processing.isNotEmpty(); }))
@@ -754,6 +770,9 @@ void MainComponent::updateStatus()
     if (multitrack)
     {
         updateMultitrackStatus (sections);
+        if (recorder.isRecording() && ! sections.isEmpty())
+            sections.set (0, "Recording " + juce::String ((int) activeTakes.size()) + (activeTakes.size() == 1 ? " track" : " tracks")
+                                 + " from " + recorder.getDeviceName());
         sections.add ("Output: " + engine.getOutputDeviceName());
         if (rendering && ! sections.isEmpty())
             sections.set (0, "Rendering " + renderName + "... " + juce::String (juce::roundToInt (renderProgress.load() * 100.0f)) + "%");
@@ -761,7 +780,9 @@ void MainComponent::updateStatus()
         return;
     }
 
-    if (doc == nullptr)
+    if (recorder.isRecording())
+        sections.add ("Recording from " + recorder.getDeviceName());
+    else if (doc == nullptr)
         sections.add ("Ready");
     else if (doc->loading)
         sections.add ("Loading...");
@@ -845,7 +866,7 @@ void MainComponent::refreshUpdateBar()
 void MainComponent::showSettings (int tab)
 {
     SettingsComponent::show (engine.getDeviceManager(), updates, *appProperties.getUserSettings(), this, tab,
-                             [this] (bool dark) { setDarkTheme (dark); }, *pluginHost);
+                             [this] (bool dark) { setDarkTheme (dark); }, *pluginHost, recorder);
 }
 
 // --- Theme ---------------------------------------------------------------------------
@@ -998,6 +1019,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             menu.addCommandItem (&commands, CommandIDs::transportPlayStop);
             menu.addCommandItem (&commands, CommandIDs::transportStop);
             menu.addCommandItem (&commands, CommandIDs::transportPause);
+            menu.addCommandItem (&commands, CommandIDs::transportRecord);
             menu.addSeparator();
             menu.addCommandItem (&commands, CommandIDs::transportRewind);
             menu.addCommandItem (&commands, CommandIDs::transportFastForward);
@@ -1063,6 +1085,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
                   CommandIDs::viewZoomIn, CommandIDs::viewZoomOut, CommandIDs::viewZoomFit, CommandIDs::viewSpectrogram,
                   CommandIDs::viewDarkTheme, CommandIDs::viewMultitrack, CommandIDs::multitrackSend, CommandIDs::fileExportMixdown,
                   CommandIDs::fileOpenSession, CommandIDs::fileSaveSession, CommandIDs::fileSaveSessionAs,
+                  CommandIDs::transportRecord,
                   CommandIDs::transportPlayStop, CommandIDs::transportStop,
                   CommandIDs::transportRewind, CommandIDs::transportFastForward,
                   CommandIDs::transportGoToStart, CommandIDs::transportGoToEnd, CommandIDs::transportLoop,
@@ -1336,6 +1359,14 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setInfo ("Play / Stop", "Start or stop playback", "Controls", 0);
             info.addDefaultKeypress (juce::KeyPress::spaceKey, 0);
             info.setActive (transport);
+            break;
+
+        case CommandIDs::transportRecord:
+            info.setInfo (recorder.isRecording() ? "Stop Recording" : "Record",
+                          "Record from the input (Settings > Recording). In Multitrack, onto the armed tracks", "Controls", 0);
+            info.addDefaultKeypress ('r', 0);
+            info.setTicked (recorder.isRecording());
+            info.setActive (! rendering);
             break;
 
         case CommandIDs::transportStop:
@@ -1665,6 +1696,7 @@ bool MainComponent::perform (const InvocationInfo& invocation)
 
         case CommandIDs::viewDarkTheme:         setDarkTheme (! theme::isDark()); return true;
 
+        case CommandIDs::transportRecord:       toggleRecording(); return true;
         case CommandIDs::transportPlayStop:     togglePlay(); return true;
         case CommandIDs::transportStop:         stopPlayback(); return true;
         case CommandIDs::transportRewind:       jumpBy (-jumpSeconds); return true;

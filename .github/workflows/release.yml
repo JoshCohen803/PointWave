@@ -38,6 +38,14 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel
 
+      - name: Run every test suite before publishing
+        shell: pwsh
+        run: |
+          foreach ($suite in "truepeak", "effects", "multitrack", "render", "envelope", "stretch", "markers") {
+            build/PointWaveTests_artefacts/Release/PointWaveTests.exe $suite
+            if ($LASTEXITCODE -ne 0) { throw "The $suite checks failed: not publishing" }
+          }
+
       - name: Build installer
         run: cmake --build build --config Release --target installer
 

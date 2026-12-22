@@ -27,3 +27,5 @@ jobs:
         run: build/PointWaveTests_artefacts/Release/PointWaveTests.exe envelope
       - name: Check playback speed (time stretcher)
         run: build/PointWaveTests_artefacts/Release/PointWaveTests.exe stretch
+      - name: Check markers (edits, WAV cue points, sessions, split render)
+        run: build/PointWaveTests_artefacts/Release/PointWaveTests.exe markers

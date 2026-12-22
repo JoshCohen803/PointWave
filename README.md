@@ -8,7 +8,7 @@ A Windows audio editor for radio production.
 
 - Opens WAV and MP3 (File > Open, Ctrl+O, or drag files onto the window). Several files can be open at once.
 - Stereo waveform with a dB scale, an overview strip and a time ruler, or a spectrogram.
-- Playback with loop, a large time display with remaining time, and peak/RMS meters.
+- Playback with loop, a large time display with remaining time and the clock time it ends (ENDS AT, with seconds, from the PC's clock and allowing for the playback speed; in a narrow window a selection's length takes its place while stopped), and peak/RMS meters.
 - Always-visible Volume and Speed controls beside the meters. Volume changes only what you hear (not the file or the meters) and is remembered. Speed plays from 0.5x to 3x without changing the pitch (quick buttons for 1x, 1.25x, 1.5x and 2x; double-click the slider for 1x). Both work while audio plays, in waveform and multitrack.
 - Loudness: integrated and short-term LUFS and true peak in the status bar, plus Analyze > Loudness Statistics for the whole file or a selection.
 - Editing: cut, copy, paste, delete and trim, with undo/redo (the last 200 edits per file).
@@ -31,6 +31,7 @@ A Windows audio editor for radio production.
   - While you drag, the exact times show beside the mouse. While you hover, the time under the mouse shows on the ruler.
   - Moving around: Tab / Shift+Tab jump between clip edges. Left / Right move the cursor; hold Shift for a fine step. Up / Down select the track above or below, and its clip at the cursor. Alt+Left / Right nudge the selected clip by 10 ms (add Shift for 100 ms). Ctrl+Up / Down or Alt+wheel make tracks taller or shorter. Ctrl+/ zooms to the selected clip. Drag along the ruler to scrub the cursor, and drag with the middle button to pan.
 - Even Out Volume (Effects menu, Ctrl+Alt+L): for long talk recordings where some parts are much quieter than others. It brings quiet parts up and loud parts down so the whole recording sits at one level, without bringing up pauses or room noise. It then sets the final loudness (-16 LUFS by default) with peaks under -1 dBTP. Choose Gentle, Medium or Strong; Strong is for very uneven recordings.
+- Autosave and crash recovery: every minute, files and projects with unsaved changes are copied to a recovery folder (in the background). If PointWave closes unexpectedly (a crash or power cut), the next launch offers to bring them back, with their edits, markers and envelope, ready to save. A normal exit clears the copies.
 - Resizable panels: drag the gaps between the Files list, the workspace, the meters and the Volume/Speed panel. Sizes are remembered; double-click a gap to reset it.
 - A modern dark interface (with a light theme), an interface size setting (100–150%) and a choice of audio output device (Settings).
 

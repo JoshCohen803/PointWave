@@ -135,6 +135,31 @@ private:
     void deleteAllMarkers();
     void showMarkerPanel (bool show);
     void setupMarkers();
+
+    // Autosave and crash recovery (MainComponentRecovery.cpp)
+    static juce::File recoveryFolder();
+    void startRecovery();
+    void recoverWork();
+    void finishRecoveredFile (AudioDocument&);
+    void beginAutosave();
+    void autosaveTick();
+    void writeRecoveryManifest();
+public:
+    void endAutosave();
+private:
+    struct RecoveredFile
+    {
+        juce::File original;
+        bool untitled = false;
+        juce::String formatName;
+        int bitsPerSample = 24;
+        juce::int64 cursor = 0;
+        Envelope envelope;
+    };
+    std::map<AudioDocument*, RecoveredFile> recovering;
+    bool autosaveReady = false, autosaveNow = false;
+    double lastAutosaveMs = 0.0;
+    int autosavedSessionVersion = -1;
     void clearEnvelope();
     void applyEnvelopeToAudio();
     // Recording (MainComponentRecord.cpp).
@@ -196,7 +221,7 @@ private:
     void sessionEdited();
     void addClip (const AudioDocument& doc, int track, double start, bool replaceUnder = false);   // replaceUnder: a recorded take (punch-in)
     void addClip (Clip clip, int track, bool replaceUnder = false);
-    void openSession (const juce::File& file);
+    void openSession (const juce::File& file, std::function<void()> afterOpen = nullptr);
     void saveSession (bool askForName, std::function<void (bool)> onDone = {});
     bool isSessionModified() const;
     void addPendingClips (const std::shared_ptr<AudioDocument>& doc);

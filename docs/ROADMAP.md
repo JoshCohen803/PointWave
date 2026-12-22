@@ -61,7 +61,7 @@ No new features. This is the work that makes it safe on other people's PCs.
 
 | Item | Why |
 |---|---|
-| Autosave and crash recovery | Edits (undo history and envelope) and sessions saved to a recovery folder every minute; on the next launch after a crash, offer to restore. |
+| Autosave and crash recovery | **Done in 6.13 (22 Dec):** changed files (32-bit float WAV with markers) and the project copied to %APPDATA%\PointWave\Recovery every minute in the background; recover or discard on the next launch after a crash. Long files: each autosave writes the whole file, so revisit with the disk-backed cache. Planned: Edits (undo history and envelope) and sessions saved to a recovery folder every minute; on the next launch after a crash, offer to restore. |
 | Crash reports | Write a crash log (version, Windows build, last actions) to a file the user can send Josh; Help > Report a Problem opens it. |
 | Long files | Today the whole file is held in memory as 32-bit float: a 4-hour stereo show at 48 kHz needs about 5.5 GB, plus undo copies. Keep audio in a disk-backed cache and load on demand, so memory stays flat whatever the length. Test with 1, 4 and 8-hour files. |
 | Audio device robustness | Survive unplugging the interface, the device's rate changing, Windows switching default device, and sleep/wake, without crashing or stuck playback; show the problem in the status bar and recover. |

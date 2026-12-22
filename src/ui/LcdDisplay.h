@@ -7,9 +7,30 @@ namespace pointwave
 {
 // The time readout in the toolbar: a large position, with the remaining time (countdown)
 // and the selection length beside it. Leading zeros are dimmed so the live digits stand out.
-class LcdDisplay final : public juce::Component
+class LcdDisplay final : public juce::Component,
+                         private juce::Timer
 {
 public:
+    LcdDisplay() { startTimer (250); } // the end time follows the clock
+
+    // Playback speed changes how long the remaining time takes in real time.
+    void setPlayback (bool isPlaying, double playbackSpeed)
+    {
+        if (isPlaying == playing && playbackSpeed == speed)
+            return;
+        playing = isPlaying;
+        speed = playbackSpeed;
+        repaint();
+    }
+
+    // The clock time playback will end (now plus the remaining time), e.g. "3:42:17 PM".
+    juce::String endTime() const
+    {
+        const auto end = juce::Time::getCurrentTime() + juce::RelativeTime::seconds (rem / juce::jmax (0.1, speed));
+        auto text = end.formatted ("%I:%M:%S %p");
+        return text.startsWithChar ('0') ? text.substring (1) : text;
+    }
+
     // selectionLength < 0 hides the selection readout.
     void setTimes (double position, double remaining, double selectionLength)
     {
@@ -42,11 +63,23 @@ public:
         g.fillRect (r.getX(), r.getY() + 4, 1, r.getHeight() - 8);
         r.removeFromLeft (14);
 
+        // Remaining time, the clock time it ends, and the selection length. When there is no room
+        // for a third column, the selection takes the end time's place while stopped.
+        const bool threeColumns = r.getWidth() >= 330;
+        auto selectionColumn = threeColumns ? r.removeFromRight (r.getWidth() / 2) : juce::Rectangle<int>();
         auto top = r.removeFromTop (r.getHeight() / 2);
         auto bottom = r;
         drawSmall (g, top, "REMAINING", formatTimeLcd (rem), "-");
-        if (sel >= 0.0)
+        if (threeColumns)
+        {
+            drawSmall (g, bottom, "ENDS AT", endTime(), "");
+            if (sel >= 0.0)
+                drawSmall (g, selectionColumn.removeFromTop (selectionColumn.getHeight() / 2), "SELECTION", formatTimeLcd (sel), "");
+        }
+        else if (sel >= 0.0 && ! playing)
             drawSmall (g, bottom, "SELECTION", formatTimeLcd (sel), "");
+        else
+            drawSmall (g, bottom, "ENDS AT", endTime(), "");
     }
 
 private:
@@ -86,6 +119,18 @@ private:
         g.drawText (brightPart, r, juce::Justification::centredLeft, false);
     }
 
-    double pos = 0.0, rem = 0.0, sel = -1.0;
+    void timerCallback() override
+    {
+        const auto text = endTime();
+        if (text != shownEnd)
+        {
+            shownEnd = text;
+            repaint();
+        }
+    }
+
+    double pos = 0.0, rem = 0.0, sel = -1.0, speed = 1.0;
+    bool playing = false;
+    juce::String shownEnd;
 };
 } // namespace pointwave

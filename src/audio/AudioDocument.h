@@ -28,6 +28,9 @@ struct AudioDocument
 
     Envelope envelope;               // volume envelope: heard live, written into the file on save
     MarkerList markers;              // named points (M); saved as WAV cue points
+    juce::String recoveryId;         // name of its autosave copy in the Recovery folder
+    int autosavedState = -1;         // history state of that copy (-1: none)
+    bool autosaving = false;
 
     UndoHistory history;
     bool untitled = false;           // made in PointWave (a mixdown): never saved, so Save asks for a name

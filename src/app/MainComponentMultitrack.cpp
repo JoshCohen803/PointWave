@@ -431,19 +431,19 @@ bool MainComponent::isSessionModified() const
     return session.hasClips() && sessionVersion != sessionSavedVersion;
 }
 
-void MainComponent::openSession (const juce::File& file)
+void MainComponent::openSession (const juce::File& file, std::function<void()> afterOpen)
 {
     juce::Component::SafePointer<MainComponent> safeThis (this);
     auto* cancelFlag = &shuttingDown;
     statusBar.setSections ({ "Opening " + file.getFileName() + "..." });
 
-    loader.addJob ([file, safeThis, cancelFlag]
+    loader.addJob ([file, safeThis, cancelFlag, afterOpen]
     {
         auto loaded = std::make_shared<LoadedSession> (loadSessionFile (file, [cancelFlag] { return cancelFlag->load(); }));
         if (cancelFlag->load())
             return;
 
-        juce::MessageManager::callAsync ([file, safeThis, loaded]
+        juce::MessageManager::callAsync ([file, safeThis, loaded, afterOpen]
         {
             auto* self = safeThis.getComponent();
             if (self == nullptr)
@@ -462,7 +462,8 @@ void MainComponent::openSession (const juce::File& file)
             self->pushSessionUndo ("Open Project");
             self->session = std::move (loaded->session);
             self->sessionFile = file;
-            self->addRecentSession (file);
+            if (afterOpen == nullptr)
+                self->addRecentSession (file);
             self->sessionSavedVersion = self->sessionVersion;
             self->appProperties.getUserSettings()->setValue ("lastFolder", file.getParentDirectory().getFullPathName());
 
@@ -472,6 +473,8 @@ void MainComponent::openSession (const juce::File& file)
             self->multitrackView.sessionChanged();
             self->multitrackView.zoomToFit();
             self->sessionEdited();
+            if (afterOpen)
+                afterOpen();
 
             if (! loaded->missing.isEmpty())
                 self->showEditError ("Some audio files in " + file.getFileName() + " couldn't be found or read, "

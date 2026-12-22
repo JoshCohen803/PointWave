@@ -118,10 +118,11 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
         engine.setVolume (OutputPanel::gainForDb (dB));
         appProperties.getUserSettings()->setValue ("playbackVolumeDb", dB);
     };
-    outputPanel.onSpeedChange = [this] (double x) { engine.setSpeed (x); };
+    outputPanel.onSpeedChange = [this] (double x) { engine.setSpeed (x); updateLcd(); };
     outputPanel.setVolumeDb (appProperties.getUserSettings()->getDoubleValue ("playbackVolumeDb", 0.0));
     setupMultitrack();
     setupMarkers();
+    juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)] { if (safe != nullptr) safe->startRecovery(); });
     setupSplitters();
 
     addChildComponent (updateBar);
@@ -148,6 +149,7 @@ MainComponent::~MainComponent()
     engine.clearInsertAndWait(); // plug-in instances must go before the plug-in host
     loader.removeAllJobs (true, 10000);
     stopTimer();
+    endAutosave(); // a clean exit: nothing to recover
     updates.removeChangeListener (this);
     engine.getDeviceManager().removeChangeListener (this);
     setApplicationCommandManagerToWatch (nullptr);
@@ -314,6 +316,7 @@ void MainComponent::onLoadFinished (const std::shared_ptr<AudioDocument>& doc, L
         doc->isCompressed = result.isCompressed;
         doc->markers = std::move (result.markers);
         markerPanel.refresh();
+        finishRecoveredFile (*doc);
         startLoudnessAnalysis (doc);
     }
     else
@@ -698,6 +701,7 @@ void MainComponent::updateLoopRegion()
 
 void MainComponent::timerCallback()
 {
+    autosaveTick();
     const auto now = juce::Time::getMillisecondCounterHiRes() * 0.001;
     const auto dt = juce::jlimit (0.0, 0.2, now - lastTimerSeconds);
     lastTimerSeconds = now;
@@ -745,6 +749,7 @@ void MainComponent::timerCallback()
 
 void MainComponent::updateLcd()
 {
+    toolbar.lcd.setPlayback (engine.isPlaying(), engine.getSpeed());
     if (multitrack)
     {
         updateMultitrackLcd();

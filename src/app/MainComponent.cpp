@@ -49,6 +49,7 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
     auto savedDevice = appProperties.getUserSettings()->getXmlValue ("audioDevice");
     engine.initialise (savedDevice.get());
     engine.getDeviceManager().addChangeListener (this);
+    juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)] { if (safe != nullptr) safe->audioDevicesChanged(); });
 
     addAndMakeVisible (toolbar);
     addAndMakeVisible (fileList);
@@ -158,8 +159,10 @@ MainComponent::~MainComponent()
 
 void MainComponent::saveSettings()
 {
-    if (auto xml = engine.getDeviceManager().createStateXml())
-        appProperties.getUserSettings()->setValue ("audioDevice", xml.get());
+    // While the chosen output is unplugged, keep it as the choice (not the stand-in).
+    if (missingOutput.isEmpty())
+        if (auto xml = engine.getDeviceManager().createStateXml())
+            appProperties.getUserSettings()->setValue ("audioDevice", xml.get());
     appProperties.saveIfNeeded();
 }
 
@@ -791,7 +794,7 @@ void MainComponent::updateStatus()
         if (recorder.isRecording() && ! sections.isEmpty())
             sections.set (0, "Recording " + juce::String ((int) activeTakes.size()) + (activeTakes.size() == 1 ? " track" : " tracks")
                                  + " from " + recorder.getDeviceName());
-        sections.add ("Output: " + engine.getOutputDeviceName());
+        sections.add ("Output: " + engine.getOutputDeviceName() + (missingOutput.isNotEmpty() ? "  (" + missingOutput + " is not connected)" : juce::String()));
         if (rendering && ! sections.isEmpty())
             sections.set (0, "Rendering " + renderName + "... " + juce::String (juce::roundToInt (renderProgress.load() * 100.0f)) + "%");
         statusBar.setSections (sections);
@@ -846,7 +849,7 @@ void MainComponent::updateStatus()
         }
     }
 
-    sections.add ("Output: " + engine.getOutputDeviceName());
+    sections.add ("Output: " + engine.getOutputDeviceName() + (missingOutput.isNotEmpty() ? "  (" + missingOutput + " is not connected)" : juce::String()));
     if (rendering && ! sections.isEmpty())
         sections.set (0, "Rendering " + renderName + "... " + juce::String (juce::roundToInt (renderProgress.load() * 100.0f)) + "%");
     statusBar.setSections (sections);
@@ -860,8 +863,46 @@ void MainComponent::changeListenerCallback (juce::ChangeBroadcaster* source)
         return;
     }
 
-    // Output device changed in Settings.
-    saveSettings();
+    audioDevicesChanged();
+}
+
+// The output device changed: chosen in Settings, or a device was plugged in or out. When the
+// chosen device disappears (a USB interface unplugged), JUCE carries on with another one; keep
+// the choice, say so in the status bar, and go back to it as soon as it is connected again.
+void MainComponent::audioDevicesChanged()
+{
+    auto& dm = engine.getDeviceManager();
+    auto* device = dm.getCurrentAudioDevice();
+    const auto current = device != nullptr ? device->getName() : juce::String();
+    const auto saved = appProperties.getUserSettings()->getXmlValue ("audioDevice");
+    const auto wanted = saved != nullptr ? saved->getStringAttribute ("audioOutputDeviceName") : juce::String();
+
+    bool wantedAvailable = false;
+    if (auto* type = dm.getCurrentDeviceTypeObject())
+        wantedAvailable = type->getDeviceNames (false).contains (wanted);
+
+    if (wanted.isEmpty() || current == wanted)
+    {
+        missingOutput.clear();
+        saveSettings();
+    }
+    else if (! wantedAvailable)
+    {
+        missingOutput = wanted; // playing on a stand-in: don't save it as the choice
+    }
+    else if (missingOutput == wanted)
+    {
+        // The chosen device is back: switch to it (playback carries on).
+        auto setup = dm.getAudioDeviceSetup();
+        setup.outputDeviceName = wanted;
+        if (dm.setAudioDeviceSetup (setup, true).isEmpty())
+            missingOutput.clear();
+    }
+    else
+    {
+        missingOutput.clear(); // a new choice in Settings
+        saveSettings();
+    }
     updateStatus();
 }
 

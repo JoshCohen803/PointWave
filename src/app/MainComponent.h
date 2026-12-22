@@ -69,6 +69,8 @@ public:
 private:
     void timerCallback() override;
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
+    void audioDevicesChanged();
+    juce::String missingOutput; // the chosen output device, while it isn't connected
 
     AudioDocument* activeDoc() const;
     bool hasReadyDoc() const;

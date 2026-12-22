@@ -98,6 +98,8 @@ enum CommandIDs : int
     markerDelete,
     markerDeleteAll,
     viewMarkers,
+    // Crash reports (6.14)
+    helpReportProblem,
 };
 
 // Effects > (built-in effect N) is effectBase + N (index into builtInEffects()).

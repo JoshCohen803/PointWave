@@ -318,3 +318,47 @@ void MainComponent::endAutosave()
     recoveryFolder().getSiblingFile ("Recovery (previous)").deleteRecursively();
 }
 } // namespace pointwave
+
+#include "app/CrashLog.h"
+
+namespace pointwave
+{
+// Help > Report a Problem: copy what Josh needs to the clipboard (and show the crash reports).
+void MainComponent::showReportProblem()
+{
+    const auto report = crashlog::latestReport();
+    juce::String details;
+    details << crashlog::systemSummary()
+            << "Audio output: " << engine.getOutputDeviceName() << "\n"
+            << "Recording input: " << appProperties.getUserSettings()->getValue ("recordDevice", "(not set)") << "\n"
+            << "\nRecent actions:\n" << crashlog::recentActions();
+    if (report.existsAsFile())
+        details << "\nLast crash report (" << report.getFileName() << "):\n" << report.loadFileAsString();
+
+    juce::String message ("Tell Josh what you were doing and what went wrong. ");
+    message << (report.existsAsFile() ? "The last crash report is from " + report.getLastModificationTime().toString (true, true, false) + "."
+                                      : juce::String ("There are no crash reports."))
+            << "\n\nCopy Details puts the version, Windows, devices, recent actions"
+            << (report.existsAsFile() ? " and the crash report" : "") << " on the clipboard, ready to paste into an email or message.";
+
+    juce::Component::SafePointer<MainComponent> safe (this);
+    juce::NativeMessageBox::showForOptionsAsync (juce::MessageBoxOptions()
+                                      .withIconType (juce::MessageBoxIconType::InfoIcon)
+                                      .withTitle ("Report a Problem")
+                                      .withMessage (message)
+                                      .withButton ("Copy Details", 1)
+                                      .withButton ("Show Crash Reports", 2)
+                                      .withButton ("Close", 0)
+                                      .withAssociatedComponent (this),
+                                  [details] (int result)
+    {
+        if (result == 1)
+            juce::SystemClipboard::copyTextToClipboard (details);
+        else if (result == 2)
+        {
+            crashlog::folder().createDirectory();
+            crashlog::folder().startAsProcess();
+        }
+    });
+}
+} // namespace pointwave

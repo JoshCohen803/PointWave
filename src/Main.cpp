@@ -1,4 +1,5 @@
 #include "app/MainWindow.h"
+#include "app/CrashLog.h"
 
 namespace pointwave
 {
@@ -27,8 +28,13 @@ public:
 
     void initialise (const juce::String& commandLine) override
     {
+        crashlog::install (getApplicationVersion());
         mainWindow = std::make_unique<MainWindow> (getApplicationName());
         mainWindow->openFiles (filesFromCommandLine (commandLine));
+
+        // PointWave.exe --test-crash: crash on purpose, to check that crash reports are written.
+        if (commandLine.contains ("--test-crash"))
+            juce::Timer::callAfterDelay (1500, [] { crashlog::noteAction ("Test crash (--test-crash)"); volatile int* p = nullptr; *p = 1; });
     }
 
     void shutdown() override

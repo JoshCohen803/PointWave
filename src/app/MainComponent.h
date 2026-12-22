@@ -144,6 +144,7 @@ private:
     void beginAutosave();
     void autosaveTick();
     void writeRecoveryManifest();
+    void showReportProblem();
 public:
     void endAutosave();
 private:

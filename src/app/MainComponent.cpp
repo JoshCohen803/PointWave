@@ -1,5 +1,6 @@
 #include "app/MainComponent.h"
 #include "app/CommandIDs.h"
+#include "app/CrashLog.h"
 #include "app/SettingsComponent.h"
 #include "util/TimeFormat.h"
 #include "platform/NativeWindow.h"
@@ -1101,6 +1102,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
         case 7: // Help
             menu.addCommandItem (&commands, CommandIDs::helpKeyboardShortcuts);
             menu.addCommandItem (&commands, CommandIDs::helpCheckForUpdates);
+            menu.addCommandItem (&commands, CommandIDs::helpReportProblem);
             menu.addSeparator();
             menu.addCommandItem (&commands, CommandIDs::helpAbout);
             break;
@@ -1149,6 +1151,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
             c.add (effectBase + (int) i);
 
     c.add (CommandIDs::helpKeyboardShortcuts);
+    c.add (CommandIDs::helpReportProblem);
     c.addArray ({ CommandIDs::markerAdd, CommandIDs::markerNext, CommandIDs::markerPrevious, CommandIDs::markerRename,
                   CommandIDs::markerDelete, CommandIDs::markerDeleteAll, CommandIDs::viewMarkers });
     for (int i = 0; i < maxMarkerGoto; ++i)
@@ -1603,6 +1606,10 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setInfo ("Check for Updates...", "Check GitHub for a newer version", "Help", 0);
             break;
 
+        case CommandIDs::helpReportProblem:
+            info.setInfo ("Report a Problem...", "Copy the details Josh needs (version, Windows, the last crash report) to send him", "Help", 0);
+            break;
+
         case CommandIDs::helpAbout:
             info.setInfo ("About PointWave", "Show version information", "Help", 0);
             break;
@@ -1683,6 +1690,8 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
 
 bool MainComponent::perform (const InvocationInfo& invocation)
 {
+    crashlog::noteAction (commands.getNameOfCommand (invocation.commandID));
+
     switch (invocation.commandID)
     {
         case CommandIDs::fileOpen:              showOpenDialog(); return true;
@@ -1838,6 +1847,7 @@ bool MainComponent::perform (const InvocationInfo& invocation)
         case CommandIDs::markerDelete:          deleteMarker (markerAtCursor()); return true;
         case CommandIDs::markerDeleteAll:       deleteAllMarkers(); return true;
         case CommandIDs::viewMarkers:           markerPanelClosedByUser = markerPanelShown; showMarkerPanel (! markerPanelShown); return true;
+        case CommandIDs::helpReportProblem:     showReportProblem(); return true;
         case CommandIDs::helpAbout:             showAbout(); return true;
         default:
             if (juce::isPositiveAndBelow (invocation.commandID - markerGotoBase, maxMarkerGoto))

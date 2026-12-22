@@ -78,7 +78,7 @@ Release: **6.9**.
 | Release safety | **Partly done (22 Dec):** the tag check was already there; releases now run every test suite before publishing. Still to do: keep the previous installer for rollback. Planned: CI refuses a tag that doesn't match the version in CMakeLists.txt (what went wrong with 6.1.0), runs every test suite before publishing, and keeps the previous installer for rollback. |
 | Installer | Option to install for all users (per-machine, for IT); file associations for .pwsession and "Open with PointWave" for WAV/MP3/FLAC; silent install switch for IT (`/VERYSILENT`); clean uninstall. |
 | Clean-machine testing | Fresh Windows 10 22H2 and Windows 11 VMs (or spare PCs): install, open, edit, record, render, update, uninstall. Checklist in docs/TESTING.md. |
-| Help | A 2-3 page guide (Help > User Guide) and a printable shortcut card. |
+| Help | A 2-3 page guide (Help > User Guide). **Shortcut card done in 6.16 (22 Dec):** Help > Print Shortcut Card (and Print Card in the shortcuts window) opens a one-page card of the current keys, grouped by menu. |
 
 Release: **7.0 beta 1** (beta channel only).
 

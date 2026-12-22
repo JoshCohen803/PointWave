@@ -271,15 +271,27 @@ public:
     // to "Ctrl+Shift+N", "S", "F2".
     static juce::String prettyShortcut (juce::String text)
     {
-        text = text.upToFirstOccurrenceOf (",", false, false).trim(); // the first key is enough
+        // The first key is enough. Keys are separated by ", "; a comma key itself reads "ctrl + ,".
+        for (int i = text.indexOf (", "); i > 0; i = text.indexOf (i + 1, ", "))
+            if (text[i - 1] != ' ')
+            {
+                text = text.substring (0, i);
+                break;
+            }
+        text = text.trim();
         if (text.startsWith ("shortcut:"))
             text = text.fromFirstOccurrenceOf ("'", false, false).upToLastOccurrenceOf ("'", false, false);
         juce::StringArray parts;
         parts.addTokens (text, "+", "");
         parts.trim();
         parts.removeEmptyStrings();
-        if (text.endsWith ("+ +"))
-            parts.add ("+");
+        if (text.endsWith ("+"))   // the plus key: "ctrl + +", "ctrl + numpad +"
+        {
+            if (parts.size() > 0 && parts[parts.size() - 1].endsWithIgnoreCase ("numpad"))
+                parts.getReference (parts.size() - 1) << " +";
+            else
+                parts.add ("+");
+        }
         for (auto& p : parts)
         {
             if (p.startsWithIgnoreCase ("cursor "))   // "cursor up" -> "Up"

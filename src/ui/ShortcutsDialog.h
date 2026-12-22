@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/KeymapImport.h"
+#include "app/ShortcutCard.h"
 #include "ui/PointWaveLookAndFeel.h"
 #include "ui/Theme.h"
 
@@ -39,14 +40,17 @@ public:
         reset.onClick = [this] { resetAll(); };
         import.onClick = [this] { chooseImport(); };
         exportButton.onClick = [this] { chooseExport(); };
+        printCard.onClick = [this] { writeShortcutCard (commands, juce::JUCEApplication::getInstance()->getApplicationVersion()).startAsProcess(); };
+        printCard.setTooltip ("Open a printable card of these shortcuts in your browser");
+        import.setTooltip ("Read shortcuts from a PointWave .pwkeys file, a Reaper key map or an ocenaudio settings export");
         close.onClick = [this] { if (auto* dw = findParentComponentOfClass<juce::DialogWindow>()) dw->exitModalState (0); };
         add.getProperties().set ("primary", true);
-        for (auto* b : { &add, &remove, &reset, &import, &exportButton, &close })
+        for (auto* b : { &add, &remove, &reset, &import, &exportButton, &printCard, &close })
             addAndMakeVisible (b);
 
         setWantsKeyboardFocus (true);
         rebuild();
-        setSize (820, 640);
+        setSize (860, 640);
     }
 
     static void show (juce::ApplicationCommandManager& manager, Callbacks cb, juce::Component* parent)
@@ -88,16 +92,18 @@ public:
         r.removeFromTop (4);
 
         auto buttons = r.removeFromBottom (36);
-        close.setBounds (buttons.removeFromRight (90));
+        close.setBounds (buttons.removeFromRight (80));
         buttons.removeFromRight (8);
-        exportButton.setBounds (buttons.removeFromRight (90));
+        exportButton.setBounds (buttons.removeFromRight (84));
         buttons.removeFromRight (8);
-        import.setBounds (buttons.removeFromRight (190));
-        add.setBounds (buttons.removeFromLeft (140));
+        printCard.setBounds (buttons.removeFromRight (100));
+        buttons.removeFromRight (8);
+        import.setBounds (buttons.removeFromRight (84));
+        add.setBounds (buttons.removeFromLeft (130));
         buttons.removeFromLeft (8);
         remove.setBounds (buttons.removeFromLeft (140));
         buttons.removeFromLeft (8);
-        reset.setBounds (buttons.removeFromLeft (150));
+        reset.setBounds (buttons.removeFromLeft (160));
         r.removeFromBottom (10);
         list.setBounds (r);
     }
@@ -410,7 +416,7 @@ private:
     juce::TextEditor search;
     juce::ListBox list;
     juce::TextButton add { "Add Shortcut..." }, remove { "Remove Shortcuts" }, reset { "Reset All to Defaults" },
-                     import { "Import from Reaper / ocenaudio..." }, exportButton { "Export..." }, close { "Close" };
+                     import { "Import..." }, exportButton { "Export..." }, printCard { "Print Card..." }, close { "Close" };
     std::unique_ptr<juce::FileChooser> chooser;
     std::vector<juce::CommandID> rows;
     juce::CommandID capturing = 0;

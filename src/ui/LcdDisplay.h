@@ -26,6 +26,8 @@ public:
     // The clock time playback will end (now plus the remaining time), e.g. "3:42:17 PM".
     juce::String endTime() const
     {
+        if (pos <= 0.0 && rem <= 0.0)
+            return "--";  // nothing open
         const auto end = juce::Time::getCurrentTime() + juce::RelativeTime::seconds (rem / juce::jmax (0.1, speed));
         auto text = end.formatted ("%I:%M:%S %p");
         return text.startsWithChar ('0') ? text.substring (1) : text;

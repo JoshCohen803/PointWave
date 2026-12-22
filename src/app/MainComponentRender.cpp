@@ -78,7 +78,7 @@ void MainComponent::showRenderDialog (int presetIndex)
             return;
         const auto name = sessionFile != juce::File() ? sessionFile.getFileNameWithoutExtension() : juce::String ("Mix");
         request.sourceTitle = "Multitrack session: " + name;
-        request.sourceDetail = formatTimeShort (session.lengthSeconds(), 1) + "  \xc2\xb7  " + juce::String ((int) session.tracks.size())
+        request.sourceDetail = formatTimeShort (session.lengthSeconds(), 1) + juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  ")) + juce::String ((int) session.tracks.size())
                              + " tracks, rendered exactly as you hear it (mute, solo, volume, pan)";
         request.sourceDetail = juce::String::fromUTF8 (request.sourceDetail.toRawUTF8());
         request.sourceRate = session.sampleRate;
@@ -94,9 +94,9 @@ void MainComponent::showRenderDialog (int presetIndex)
         if (doc == nullptr || ! doc->isReady())
             return;
         request.sourceTitle = doc->file.getFileName();
-        request.sourceDetail = juce::String::fromUTF8 ((formatTimeShort (doc->data->getLengthSeconds(), 1) + "  \xc2\xb7  "
+        request.sourceDetail = juce::String::fromUTF8 ((formatTimeShort (doc->data->getLengthSeconds(), 1) + juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  "))
                                + juce::String (doc->getSampleRate() / 1000.0, 1) + " kHz"
-                               + (doc->envelope.isEmpty() ? "" : "  \xc2\xb7  with its volume envelope")).toRawUTF8());
+                               + (doc->envelope.isEmpty() ? "" : juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  with its volume envelope")))).toRawUTF8());
         request.sourceRate = doc->getSampleRate();
         request.markers = doc->markers;
         request.sourceLength = doc->getNumSamples();

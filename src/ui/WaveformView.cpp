@@ -416,7 +416,7 @@ void WaveformView::paintEmpty (juce::Graphics& g)
     g.drawRoundedRectangle (card.reduced (0.5f), theme::radiusLarge, 1.0f);
 
     juce::String title = "Drop audio here";
-    juce::String detail = "WAV or MP3  \xc2\xb7  or press Ctrl+O to open";
+    juce::String detail = juce::String (juce::CharPointer_UTF8 ("WAV, MP3 or FLAC  \xc2\xb7  or press Ctrl+O to open"));
     if (doc != nullptr && doc->error.isNotEmpty())
     {
         title = "Couldn't open " + doc->file.getFileName();

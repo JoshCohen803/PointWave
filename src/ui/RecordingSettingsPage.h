@@ -120,7 +120,7 @@ public:
             }
             g.setColour (theme::textDim);
             g.setFont (theme::uiFont (13.0f));
-            g.drawText (recorder.getDeviceName() + "  \xc2\xb7  " + juce::String (recorder.getSampleRate() / 1000.0, 1) + " kHz  \xc2\xb7  "
+            g.drawText (recorder.getDeviceName() + juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  ")) + juce::String (recorder.getSampleRate() / 1000.0, 1) + juce::String (juce::CharPointer_UTF8 (" kHz  \xc2\xb7  "))
                             + juce::String (recorder.getInputChannelNames().size()) + " channels",
                         levelArea.withY (levelArea.getBottom() + 2).withHeight (20), juce::Justification::centredLeft, true);
         }

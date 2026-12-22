@@ -144,6 +144,7 @@ juce::String Recorder::start (const std::vector<TakeSpec>& specs)
     numPeaks.store (0);
     firstSampleTimeMs.store (0.0);
     overflow.store (false);
+    lostDevice.store (false);
     framesInBlock = 0;
     recording.store (true);   // the audio thread starts writing from its next block
     return {};
@@ -182,7 +183,11 @@ void Recorder::audioDeviceAboutToStart (juce::AudioIODevice* device)
     inputLatencyMs.store (1000.0 * device->getInputLatencyInSamples() / juce::jmax (1.0, device->getCurrentSampleRate()));
 }
 
-void Recorder::audioDeviceStopped() {}
+void Recorder::audioDeviceStopped()
+{
+    if (recording.load())
+        lostDevice.store (true);
+}
 
 void Recorder::audioDeviceIOCallbackWithContext (const float* const* inputChannelData, int numInputChannels,
                                                  float* const* outputChannelData, int numOutputChannels,
@@ -193,6 +198,7 @@ void Recorder::audioDeviceIOCallbackWithContext (const float* const* inputChanne
             juce::FloatVectorOperations::clear (outputChannelData[ch], numSamples);
 
     inCallback.store (true);
+    callbacks.fetch_add (1);
 
     // Input level (the first take's channels, or inputs 1 and 2).
     {

@@ -71,6 +71,12 @@ private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void audioDevicesChanged();
     juce::String missingOutput; // the chosen output device, while it isn't connected
+    // Device watchdog (see checkAudioDevices): what is wrong with the output, if anything.
+    void checkAudioDevices (double nowSeconds);
+    juce::String outputSection() const;   // "Output: ..." in the status bar
+    juce::String outputProblem;
+    juce::uint64 lastOutputCallbacks = 0, lastInputCallbacks = 0;
+    double outputHeardAt = 0.0, inputHeardAt = 0.0, lastDeviceRestart = 0.0;
 
     AudioDocument* activeDoc() const;
     bool hasReadyDoc() const;

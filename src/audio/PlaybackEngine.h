@@ -66,6 +66,10 @@ public:
     // Removes the insert and waits (briefly) until the audio thread can no longer be using it.
     void clearInsertAndWait();
     double getDeviceSampleRate() const noexcept   { return deviceRate.load(); }
+
+    // For the device watchdog (message thread): the count goes up with every audio callback.
+    juce::uint64 getCallbackCount() const noexcept { return callbackCount.load(); }
+    bool isDeviceRunning() const noexcept          { return deviceRunning.load(); }
     int getDeviceBlockSize() const;
 
     // Master volume (linear gain, smoothed on the audio thread). The level meters and loudness

@@ -52,6 +52,15 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
     engine.getDeviceManager().addChangeListener (this);
     juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)] { if (safe != nullptr) safe->audioDevicesChanged(); });
 
+    // PointWave.exe --test-device-loss: close the output 6 s after starting, the way a device that
+    // dies looks to the app, to check the watchdog pauses playback and reopens it.
+    if (juce::JUCEApplication::getCommandLineParameters().contains ("--test-device-loss"))
+        juce::Timer::callAfterDelay (6000, [safe = juce::Component::SafePointer<MainComponent> (this)]
+        {
+            if (safe != nullptr)
+                safe->engine.getDeviceManager().closeAudioDevice();
+        });
+
     addAndMakeVisible (toolbar);
     addAndMakeVisible (fileList);
     addAndMakeVisible (waveform);
@@ -708,6 +717,7 @@ void MainComponent::timerCallback()
 {
     autosaveTick();
     const auto now = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    checkAudioDevices (now);
     const auto dt = juce::jlimit (0.0, 0.2, now - lastTimerSeconds);
     lastTimerSeconds = now;
 
@@ -795,7 +805,7 @@ void MainComponent::updateStatus()
         if (recorder.isRecording() && ! sections.isEmpty())
             sections.set (0, "Recording " + juce::String ((int) activeTakes.size()) + (activeTakes.size() == 1 ? " track" : " tracks")
                                  + " from " + recorder.getDeviceName());
-        sections.add ("Output: " + engine.getOutputDeviceName() + (missingOutput.isNotEmpty() ? "  (" + missingOutput + " is not connected)" : juce::String()));
+        sections.add (outputSection());
         if (rendering && ! sections.isEmpty())
             sections.set (0, "Rendering " + renderName + "... " + juce::String (juce::roundToInt (renderProgress.load() * 100.0f)) + "%");
         statusBar.setSections (sections);
@@ -850,7 +860,7 @@ void MainComponent::updateStatus()
         }
     }
 
-    sections.add ("Output: " + engine.getOutputDeviceName() + (missingOutput.isNotEmpty() ? "  (" + missingOutput + " is not connected)" : juce::String()));
+    sections.add (outputSection());
     if (rendering && ! sections.isEmpty())
         sections.set (0, "Rendering " + renderName + "... " + juce::String (juce::roundToInt (renderProgress.load() * 100.0f)) + "%");
     statusBar.setSections (sections);
@@ -905,6 +915,81 @@ void MainComponent::audioDevicesChanged()
         saveSettings();
     }
     updateStatus();
+}
+
+juce::String MainComponent::outputSection() const
+{
+    if (outputProblem.isNotEmpty())
+        return "Output: " + engine.getOutputDeviceName() + "  (" + outputProblem + ")";
+    return "Output: " + engine.getOutputDeviceName() + (missingOutput.isNotEmpty() ? "  (" + missingOutput + " is not connected)" : juce::String());
+}
+
+// The device watchdog, run from the UI timer. An audio device can stop without telling anyone
+// (Windows sleep and wake, a driver hiccup, a USB interface pulled mid-take): its callbacks just
+// stop arriving. Playback would then look stuck and a take would look like it was recording.
+// So watch the callback counts: when the output goes quiet, stop playback where it was, say so
+// in the status bar and reopen the device every few seconds until it answers; when the input
+// goes quiet or restarts during a take, stop the take and keep what was recorded.
+void MainComponent::checkAudioDevices (double now)
+{
+    constexpr double quietLimit = 2.0, retryEvery = 3.0;
+    if (outputHeardAt == 0.0)
+        outputHeardAt = inputHeardAt = now;   // the first tick: give the devices time to start
+
+    auto& dm = engine.getDeviceManager();
+    if (const auto count = engine.getCallbackCount(); count != lastOutputCallbacks)
+    {
+        lastOutputCallbacks = count;
+        outputHeardAt = now;
+    }
+
+    juce::String problem;
+    if (dm.getCurrentAudioDevice() == nullptr)
+        problem = "choose one in Settings > Audio";
+    else if (now - outputHeardAt > quietLimit)
+        problem = "not responding, reconnecting...";
+
+    if (problem.isNotEmpty())
+    {
+        if (engine.isPlaying() && ! recorder.isRecording())
+            pausePlayback();
+
+        if (now - lastDeviceRestart > retryEvery)
+        {
+            lastDeviceRestart = now;
+            juce::Logger::writeToLog ("Output watchdog: " + problem + " Reopening the device.");
+            dm.closeAudioDevice();
+            dm.restartLastAudioDevice();
+            outputHeardAt = now;   // judge the reopened device afresh
+        }
+    }
+    if (problem != outputProblem)
+    {
+        outputProblem = problem;
+        updateStatus();
+    }
+
+    // The input, only while a take is recording.
+    if (! recorder.isRecording() || stoppingRecording)
+    {
+        inputHeardAt = now;
+        return;
+    }
+    if (const auto count = recorder.getCallbackCount(); count != lastInputCallbacks)
+    {
+        lastInputCallbacks = count;
+        inputHeardAt = now;
+    }
+    if (recorder.lostDeviceDuringTake() || now - inputHeardAt > quietLimit)
+    {
+        const auto device = recorder.getDeviceName();
+        const auto seconds = recorder.getRecordedSeconds();
+        stopRecording();
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Recording stopped",
+            "The input device (" + device + ") stopped sending audio, so PointWave stopped recording. "
+            "Was it unplugged, or did the PC go to sleep?\n\nThe take was kept up to that point ("
+            + formatTimeShort (seconds, 1) + ").", "OK", this);
+    }
 }
 
 void MainComponent::refreshUpdateBar()

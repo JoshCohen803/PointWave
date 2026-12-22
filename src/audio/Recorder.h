@@ -61,6 +61,11 @@ public:
     // True if the disk couldn't keep up and audio was dropped.
     bool hadOverflow() const noexcept                { return overflow.load(); }
 
+    // For the device watchdog: the input device stopped or restarted during the take (unplugged,
+    // sleep), and a count that goes up with every input callback.
+    bool lostDeviceDuringTake() const noexcept       { return lostDevice.load(); }
+    juce::uint64 getCallbackCount() const noexcept   { return callbacks.load(); }
+
     // Live waveform: the largest absolute sample of each take in every block of peakBlock
     // samples. Entries below getNumPeaks() don't change while recording.
     static constexpr int peakBlock = 1024;
@@ -91,7 +96,8 @@ private:
     juce::TimeSliceThread writerThread { "PointWave recorder" };
     std::vector<std::unique_ptr<Take>> takes;   // fixed while recording
 
-    std::atomic<bool> recording { false }, inCallback { false }, overflow { false };
+    std::atomic<bool> recording { false }, inCallback { false }, overflow { false }, lostDevice { false };
+    std::atomic<juce::uint64> callbacks { 0 };
     std::atomic<juce::int64> recordedFrames { 0 };
     std::atomic<int> numPeaks { 0 };
     std::atomic<double> firstSampleTimeMs { 0.0 }, sampleRate { 44100.0 }, inputLatencyMs { 0.0 };

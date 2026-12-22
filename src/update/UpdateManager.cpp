@@ -2,6 +2,7 @@
 #include "update/Version.h"
 #include <juce_cryptography/juce_cryptography.h>
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <algorithm>
 
 namespace pointwave
 {
@@ -61,14 +62,15 @@ void UpdateManager::checkNow()
     error.clear();
     setState (State::checking);
 
-    pool.addJob ([this, aliveFlag = alive, repoName = repo, current = currentVersion]
+    pool.addJob ([this, aliveFlag = alive, repoName = repo, current = currentVersion, beta = betaChannel]
     {
         Release found;
+        std::vector<Release> older;
         juce::String err;
         State result = State::failed;
 
         int status = 0;
-        auto stream = openUrl ("https://api.github.com/repos/" + repoName + "/releases/latest", status, 15000);
+        auto stream = openUrl ("https://api.github.com/repos/" + repoName + "/releases?per_page=30", status, 15000);
 
         if (stream == nullptr)
         {
@@ -84,56 +86,100 @@ void UpdateManager::checkNow()
         }
         else
         {
-            const auto json = juce::JSON::parse (stream->readEntireStreamAsString());
-            const auto latest = Version::parse (json["tag_name"].toString());
+            // Every published release on this channel that has its installer and checksum.
+            std::vector<std::pair<Version, Release>> releases;
+            bool newerWithoutInstaller = false;
+            juce::String newerVersion;
+            const auto installed = Version::parse (current);
 
-            found.version = latest.toString();
-            found.pageUrl = json["html_url"].toString();
-
-            if (auto* assets = json["assets"].getArray())
+            const auto parsed = juce::JSON::parse (stream->readEntireStreamAsString());   // kept alive while the list is read
+            if (auto* list = parsed.getArray())
             {
-                for (const auto& asset : *assets)
+                for (const auto& json : *list)
                 {
-                    const auto name = asset["name"].toString();
-                    const auto url = asset["browser_download_url"].toString();
+                    const bool prerelease = (bool) json["prerelease"];
+                    if ((bool) json["draft"] || (prerelease && ! beta))
+                        continue;
+                    const auto version = Version::parse (json["tag_name"].toString());
+                    if (! version.valid)
+                        continue;
 
-                    if (name.endsWithIgnoreCase ("-Setup.exe"))
+                    Release r;
+                    r.version = version.toString();
+                    r.pageUrl = json["html_url"].toString();
+                    r.prerelease = prerelease;
+                    if (auto* assets = json["assets"].getArray())
+                        for (const auto& asset : *assets)
+                        {
+                            const auto name = asset["name"].toString();
+                            const auto url = asset["browser_download_url"].toString();
+                            if (name.endsWithIgnoreCase ("-Setup.exe"))
+                            {
+                                r.installerName = name;
+                                r.installerUrl = url;
+                            }
+                            else if (name.endsWithIgnoreCase ("-Setup.exe.sha256"))
+                            {
+                                r.checksumUrl = url;
+                            }
+                        }
+
+                    if (r.installerUrl.isNotEmpty() && r.checksumUrl.isNotEmpty())
+                        releases.emplace_back (version, r);
+                    else if (version > installed)
                     {
-                        found.installerName = name;
-                        found.installerUrl = url;
-                    }
-                    else if (name.endsWithIgnoreCase ("-Setup.exe.sha256"))
-                    {
-                        found.checksumUrl = url;
+                        newerWithoutInstaller = true;   // CI is still building it
+                        newerVersion = r.version;
                     }
                 }
             }
 
-            if (! latest.valid)
-                err = "The latest release has an unexpected version tag.";
-            else if (! (latest > Version::parse (current)))
-                result = State::upToDate;
-            else if (found.installerUrl.isEmpty() || found.checksumUrl.isEmpty())
-                err = "PointWave " + found.version + " is out, but its installer isn't attached yet.";
-            else
+            std::sort (releases.begin(), releases.end(), [] (const auto& a, const auto& b) { return a.first > b.first; });
+            for (const auto& [version, r] : releases)
+                if (installed > version && older.size() < 10)
+                    older.push_back (r);
+
+            if (! releases.empty() && releases.front().first > installed)
+            {
+                found = releases.front().second;
                 result = State::available;
+            }
+            else if (newerWithoutInstaller)
+            {
+                err = "PointWave " + newerVersion + " is out, but its installer isn't attached yet.";
+            }
+            else
+            {
+                result = State::upToDate;
+            }
         }
 
-        juce::MessageManager::callAsync ([this, aliveFlag, result, found, err]
+        juce::MessageManager::callAsync ([this, aliveFlag, result, found, err, older]
         {
             if (aliveFlag->load())
-                finishCheck (result, found, err);
+                finishCheck (result, found, err, older);
         });
     });
 }
 
-void UpdateManager::finishCheck (State newState, Release newRelease, juce::String newError)
+void UpdateManager::finishCheck (State newState, Release newRelease, juce::String newError, std::vector<Release> newEarlier)
 {
     lastChecked = juce::Time::getCurrentTime();
     if (newState == State::available)
         release = std::move (newRelease);
     error = std::move (newError);
+    if (newState != State::failed)
+        earlier = std::move (newEarlier);
     setState (newState);
+}
+
+void UpdateManager::installRelease (const Release& chosen)
+{
+    if (state == State::checking || state == State::downloading || state == State::readyToInstall)
+        return;
+    release = chosen;
+    state = State::available;
+    startDownload();
 }
 
 void UpdateManager::startDownload()

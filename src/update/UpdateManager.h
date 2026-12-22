@@ -4,6 +4,7 @@
 #include <juce_events/juce_events.h>
 #include <functional>
 #include <memory>
+#include <vector>
 
 namespace pointwave
 {
@@ -32,6 +33,7 @@ public:
         juce::String installerUrl;
         juce::String checksumUrl;
         juce::String installerName;
+        bool prerelease = false;   // marked "pre-release" on GitHub: offered only on the beta channel
     };
 
     UpdateManager (juce::String currentVersion, juce::String githubRepo);
@@ -43,6 +45,18 @@ public:
 
     void checkNow();
     void startDownload();
+
+    // Update channel. Stable (the default) ignores releases marked "pre-release" on GitHub; beta
+    // includes them. Takes effect at the next check.
+    void setBetaChannel (bool beta) noexcept      { betaChannel = beta; }
+    bool isBetaChannel() const noexcept           { return betaChannel; }
+
+    // Releases older than this one (newest first, on this channel, with their installers), from
+    // the last check. For going back to an earlier version when a new one causes trouble.
+    const std::vector<Release>& getEarlierReleases() const noexcept { return earlier; }
+
+    // Downloads and verifies a chosen (older) release, then installs it like an update.
+    void installRelease (const Release& chosen);
 
     // Runs the installer silently (it relaunches PointWave when done) and quits.
     // Call only when playback is stopped.
@@ -61,11 +75,13 @@ public:
 private:
     void timerCallback() override;
     void setState (State newState);
-    void finishCheck (State newState, Release newRelease, juce::String newError);
+    void finishCheck (State newState, Release newRelease, juce::String newError, std::vector<Release> newEarlier);
     void finishDownload (bool ok, juce::String newError);
 
     juce::String currentVersion, repo;
     bool autoCheck = false;
+    bool betaChannel = false;
+    std::vector<Release> earlier;
     State state = State::idle;
     Release release;
     juce::String error;

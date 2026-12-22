@@ -145,6 +145,7 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
         resized();
     };
     updates.addChangeListener (this);
+    updates.setBetaChannel (appProperties.getUserSettings()->getValue ("updateChannel") == "beta");
     updates.setAutoCheck (appProperties.getUserSettings()->getBoolValue ("autoCheckUpdates", true));
 
     setApplicationCommandManagerToWatch (&commands);
@@ -1002,7 +1003,7 @@ void MainComponent::refreshUpdateBar()
 
     // Never interrupt playback or lose edits: the update installs only once playback has
     // stopped and every change is saved.
-    if (updates.getState() == UpdateManager::State::readyToInstall && updateBar.isInstallRequested() && ! playing && ! unsaved)
+    if (updates.getState() == UpdateManager::State::readyToInstall && ! playing && ! unsaved)
     {
         saveSettings();
         updates.installAndRestart();

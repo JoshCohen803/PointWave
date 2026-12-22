@@ -47,14 +47,14 @@ bool UpdateBar::refresh (bool isPlaying, bool hasUnsavedChanges)
             break;
 
         case UpdateManager::State::downloading:
-            show = installRequested;
+            show = true;   // only a click (Update now, or going back to an earlier version) starts a download
             message = "Downloading PointWave " + rel.version + "...  "
                     + juce::String (juce::roundToInt (updates.getDownloadProgress() * 100.0f)) + "%";
             showClose = false;
             break;
 
         case UpdateManager::State::readyToInstall:
-            show = installRequested;
+            show = true;
             if (isPlaying)
                 message = "PointWave " + rel.version + " is ready. It will install when playback stops.";
             else if (hasUnsavedChanges)

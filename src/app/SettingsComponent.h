@@ -58,12 +58,31 @@ public:
         checkButton.setButtonText ("Check for updates");
         checkButton.onClick = [this] { updates.checkNow(); };
 
+        channel.addItem ("Stable: tested releases (for station PCs)", 1);
+        channel.addItem ("Beta: every new version as soon as it's out", 2);
+        channel.setSelectedId (updates.isBetaChannel() ? 2 : 1, juce::dontSendNotification);
+        channel.onChange = [this]
+        {
+            const bool beta = channel.getSelectedId() == 2;
+            props.setValue ("updateChannel", beta ? "beta" : "stable");
+            props.saveIfNeeded();
+            updates.setBetaChannel (beta);
+            updates.checkNow();
+        };
+
+        rollback.setButtonText ("Go back to an earlier version...");
+        rollback.setTooltip ("If a new version causes trouble, reinstall one of the previous versions");
+        rollback.onClick = [this] { chooseEarlierVersion(); };
+
         notesLink.setButtonText ("What's new");
         notesLink.setFont (theme::uiFont (13.0f), false, juce::Justification::centredLeft);
 
-        for (auto* c : std::initializer_list<juce::Component*> { &autoCheck, &checkButton, &status, &notesLink })
+        for (auto* c : std::initializer_list<juce::Component*> { &autoCheck, &channelLabel, &channel, &checkButton, &rollback, &status, &notesLink })
             addAndMakeVisible (c);
 
+        channelLabel.setText ("Channel", juce::dontSendNotification);
+        channelLabel.setFont (theme::uiFont (13.0f));
+        channelLabel.setColour (juce::Label::textColourId, theme::text);
         status.setFont (theme::uiFont (13.0f));
         status.setColour (juce::Label::textColourId, theme::text);
         status.setJustificationType (juce::Justification::topLeft);
@@ -94,8 +113,19 @@ public:
     {
         auto r = getLocalBounds().reduced (16, 12).withTrimmedTop (52);
         autoCheck.setBounds (r.removeFromTop (24));
+        r.removeFromTop (10);
+        {
+            auto row = r.removeFromTop (28);
+            channelLabel.setBounds (row.removeFromLeft (70));
+            channel.setBounds (row.removeFromLeft (360));
+        }
         r.removeFromTop (12);
-        checkButton.setBounds (r.removeFromTop (28).removeFromLeft (150));
+        {
+            auto row = r.removeFromTop (28);
+            checkButton.setBounds (row.removeFromLeft (150));
+            row.removeFromLeft (10);
+            rollback.setBounds (row.removeFromLeft (230));
+        }
         r.removeFromTop (12);
         status.setBounds (r.removeFromTop (60));
         notesLink.setBounds (r.removeFromTop (22).removeFromLeft (120));
@@ -103,6 +133,47 @@ public:
 
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override { refresh(); }
+
+    // Lists the previous releases (from the last check) and reinstalls the chosen one.
+    void chooseEarlierVersion()
+    {
+        const auto& earlier = updates.getEarlierReleases();
+        if (earlier.empty())
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Earlier versions",
+                updates.getLastChecked() == juce::Time()
+                    ? "Click \"Check for updates\" first, so PointWave can see which versions are available."
+                    : "No earlier versions with an installer were found.", "OK", this);
+            return;
+        }
+
+        juce::PopupMenu menu;
+        menu.addSectionHeader ("Reinstall an earlier version");
+        for (size_t i = 0; i < earlier.size(); ++i)
+            menu.addItem ((int) i + 1, "PointWave " + earlier[i].version + (earlier[i].prerelease ? "  (beta)" : ""));
+
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&rollback),
+                            [safe = juce::Component::SafePointer<UpdateSettingsPage> (this)] (int result)
+        {
+            if (safe == nullptr || result <= 0 || result > (int) safe->updates.getEarlierReleases().size())
+                return;
+            const auto chosen = safe->updates.getEarlierReleases()[(size_t) result - 1];
+            juce::NativeMessageBox::showForOptionsAsync (juce::MessageBoxOptions()
+                .withIconType (juce::MessageBoxIconType::QuestionIcon)
+                .withTitle ("Go back to PointWave " + chosen.version + "?")
+                .withMessage ("PointWave " + chosen.version + " will be downloaded and installed in place of " + safe->updates.getCurrentVersion()
+                    + ". Your files, settings and shortcuts are kept.\n\nIt installs once playback has stopped and your changes are saved, "
+                      "then PointWave restarts. Automatic checks will offer the newer version again; turn them off here to stay on "
+                    + chosen.version + ".")
+                .withButton ("Go Back", 1)
+                .withButton ("Cancel", 0),
+                [safe, chosen] (int result)
+                {
+                    if (safe != nullptr && result == 1)
+                        safe->updates.installRelease (chosen);
+                });
+        });
+    }
 
     void refresh()
     {
@@ -137,6 +208,9 @@ private:
     juce::PropertiesFile& props;
     juce::ToggleButton autoCheck;
     juce::TextButton checkButton;
+    juce::TextButton rollback;
+    juce::Label channelLabel;
+    juce::ComboBox channel;
     juce::Label status;
     juce::HyperlinkButton notesLink;
 };

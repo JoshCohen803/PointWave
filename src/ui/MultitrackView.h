@@ -73,6 +73,12 @@ public:
     std::function<void (ClipRef clip, double seconds)> onContextMenu;   // right-click (clip -1: empty lane)
     std::function<void (ClipRef clip)> onClipDoubleClicked;
 
+    // Session markers: lines through the tracks with flags on the ruler. Click a flag to put the
+    // cursor there, drag it to move the marker, double-click to rename, right-click for a menu.
+    std::function<void (const juce::String& name, const MarkerList& before)> onMarkersEdited; // after a move
+    std::function<void (int index)> onMarkerRename;
+    std::function<void (int index)> onMarkerDelete;
+
     // Recording: the input's channel count (for the tracks' input menus), and the takes being
     // recorded, drawn as growing red clips with their live waveform (peaks stay owned by the caller).
     int inputChannels = 2;
@@ -133,7 +139,7 @@ private:
     double snap (double start, double length, ClipRef moving) const;
     double snapPoint (double seconds, ClipRef moving) const;
 
-    enum class DragMode { none, move, trimStart, trimEnd, fadeIn, fadeOut, envelopePoint, pan, scrub };
+    enum class DragMode { none, move, trimStart, trimEnd, fadeIn, fadeOut, envelopePoint, pan, scrub, marker };
     struct Hit
     {
         ClipRef ref;
@@ -155,6 +161,12 @@ private:
     void paintClip (juce::Graphics&, int trackIndex, const Track&, const Clip&, juce::Rectangle<int> lane, bool isSelected);
     double rulerStep() const;
     void paintRuler (juce::Graphics&);
+    void paintMarkerFlags (juce::Graphics&);
+    juce::Rectangle<float> markerFlag (int index) const;
+    int markerFlagAt (juce::Point<int>) const;
+    bool markerMouseDown (const juce::MouseEvent&);
+    int markerDragIndex = -1;
+    MarkerList markersBefore;
     void paintEmpty (juce::Graphics&);
     void paintDragInfo (juce::Graphics&);
 

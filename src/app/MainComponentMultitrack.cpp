@@ -86,6 +86,7 @@ void MainComponent::setMultitrackMode (bool on)
             stopPlayback();
 
         multitrack = on;
+        markerPanel.refresh();
 
         if (on)
         {
@@ -151,6 +152,7 @@ void MainComponent::redoSession()
 
 void MainComponent::sessionEdited()
 {
+    markerPanel.refresh();
     if (multitrack)
     {
         // A new snapshot for the audio thread; playback carries on with it.

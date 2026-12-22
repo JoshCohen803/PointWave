@@ -114,6 +114,7 @@ LoadResult loadAudioFile (const juce::File& file,
 
     result.formatName = reader->getFormatName().upToFirstOccurrenceOf (" file", false, true).trim();
     result.bitsPerSample = (int) reader->bitsPerSample;
+    result.markers = MarkerList::readFrom (reader->metadataValues, reader->lengthInSamples);
     result.isCompressed = ! file.hasFileExtension ("wav;aif;aiff;flac");
 
     const auto numSamples = reader->lengthInSamples;

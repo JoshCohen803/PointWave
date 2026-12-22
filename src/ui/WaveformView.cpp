@@ -292,6 +292,7 @@ void WaveformView::paint (juce::Graphics& g)
             else
                 paintLane (g, ch, laneBounds (ch));
         }
+        paintMarkers (g);
 
         if (spectrogram)
             paintFrequencyScale (g, dbArea);
@@ -501,6 +502,10 @@ void WaveformView::paintOverview (juce::Graphics& g)
     g.fillRoundedRectangle (window, theme::radius - 1.0f);
     g.setColour (theme::accent);
     g.drawRoundedRectangle (window, theme::radius - 1.0f, 1.5f);
+
+    g.setColour (theme::marker);
+    for (auto& m : doc->markers.items)
+        g.fillRect ((float) area.getX() + (float) ((double) m.position / n) * (float) area.getWidth(), (float) area.getY(), 1.0f, (float) area.getHeight());
 
     if (playhead >= 0)
     {
@@ -979,6 +984,108 @@ void WaveformView::envelopeChanged (const juce::String& name)
 
 // --- Mouse ---------------------------------------------------------------------------
 
+// --- Markers -------------------------------------------------------------------------
+
+juce::Rectangle<float> WaveformView::markerFlag (int index) const
+{
+    const auto& m = doc->markers.items[(size_t) index];
+    const auto label = juce::String (index + 1) + "  " + m.name;
+    const auto width = juce::jlimit (24.0f, 180.0f, juce::GlyphArrangement::getStringWidth (theme::semiboldFont (12.5f), label) + 14.0f);
+    const auto x = std::floor (xForSample ((double) m.position));
+    return { x, (float) wavesArea.getY() + 3.0f, width, 20.0f };
+}
+
+int WaveformView::markerFlagAt (juce::Point<int> p) const
+{
+    if (doc == nullptr || ! doc->isReady() || ! wavesArea.contains (p))
+        return -1;
+    // Later flags are drawn on top, so look from the last one back.
+    for (int i = doc->markers.size(); --i >= 0;)
+    {
+        const auto flag = markerFlag (i);
+        if (flag.expanded (2.0f, 1.0f).contains (p.toFloat()) || (std::abs ((float) p.x - flag.getX()) <= 3.0f && (float) p.y <= flag.getBottom() + 4.0f))
+            return i;
+    }
+    return -1;
+}
+
+void WaveformView::paintMarkers (juce::Graphics& g)
+{
+    if (doc->markers.isEmpty())
+        return;
+
+    const juce::Graphics::ScopedSaveState state (g);
+    g.reduceClipRegion (wavesArea);
+    g.setFont (theme::semiboldFont (12.5f));
+
+    for (int i = 0; i < doc->markers.size(); ++i)
+    {
+        const auto flag = markerFlag (i);
+        if (flag.getX() > (float) wavesArea.getRight() + 1.0f || flag.getRight() < (float) wavesArea.getX())
+            continue;
+
+        const bool active = i == markerDragIndex;
+        g.setColour (theme::marker.withAlpha (active ? 1.0f : 0.85f));
+        g.fillRect (flag.getX(), (float) wavesArea.getY(), active ? 2.0f : 1.0f, (float) wavesArea.getHeight());
+
+        // A flag with a square corner on the line, rounded on the other side.
+        juce::Path shape;
+        shape.addRoundedRectangle (flag.getX(), flag.getY(), flag.getWidth(), flag.getHeight(), 4.0f, 4.0f, false, true, false, true);
+        g.setColour (theme::marker);
+        g.fillPath (shape);
+        g.setColour (juce::Colour (0xff10261f));
+        const auto& m = doc->markers.items[(size_t) i];
+        g.drawText (juce::String (i + 1) + "  " + m.name, flag.withTrimmedLeft (6.0f).withTrimmedRight (6.0f),
+                    juce::Justification::centredLeft, true);
+    }
+
+    // Keep the edit cursor visible on top of a marker line (it sits on one after jumping to it).
+    const auto cursorX = std::floor (xForSample ((double) doc->cursor));
+    g.setColour (theme::cursor);
+    for (float y = (float) wavesArea.getY(); y < (float) wavesArea.getBottom(); y += 7.0f)
+        g.fillRect (cursorX, y, 1.0f, 4.0f);
+}
+
+bool WaveformView::markerMouseDown (const juce::MouseEvent& e)
+{
+    const int index = markerFlagAt (e.getPosition());
+    if (index < 0)
+        return false;
+
+    if (e.mods.isPopupMenu())
+    {
+        juce::PopupMenu menu;
+        menu.addItem (1, "Rename Marker...");
+        menu.addItem (2, "Delete Marker");
+        juce::Component::SafePointer<WaveformView> safe (this);
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(),
+                            [safe, index] (int result)
+                            {
+                                auto* self = safe.getComponent();
+                                if (self == nullptr)
+                                    return;
+                                if (result == 1 && self->onMarkerRename)
+                                    self->onMarkerRename (index);
+                                else if (result == 2 && self->onMarkerDelete)
+                                    self->onMarkerDelete (index);
+                            });
+        return true;
+    }
+
+    if (e.getNumberOfClicks() >= 2)
+    {
+        if (onMarkerRename)
+            onMarkerRename (index);
+        return true;
+    }
+
+    dragMode = DragMode::marker;
+    markerDragIndex = index;
+    markersBefore = doc->markers;
+    dragMoved = false;
+    return true;
+}
+
 void WaveformView::centreOverviewAt (int x)
 {
     const auto n = (double) doc->getNumSamples();
@@ -995,6 +1102,9 @@ void WaveformView::mouseDown (const juce::MouseEvent& e)
         return;
 
     const auto p = e.getPosition();
+
+    if (markerMouseDown (e))
+        return;
 
     if (envelopeMouseDown (e))
         return;
@@ -1041,6 +1151,17 @@ void WaveformView::mouseDrag (const juce::MouseEvent& e)
         return;
     }
 
+    if (dragMode == DragMode::marker)
+    {
+        if (! dragMoved && std::abs (e.getDistanceFromDragStartX()) < 3)
+            return;
+        dragMoved = true;
+        const auto position = juce::jlimit<juce::int64> (0, doc->getNumSamples(), sampleForX ((float) e.x));
+        markerDragIndex = doc->markers.move (markerDragIndex, position);
+        repaint();
+        return;
+    }
+
     if (dragMode == DragMode::overview)
     {
         centreOverviewAt (e.x);
@@ -1077,6 +1198,28 @@ void WaveformView::mouseDrag (const juce::MouseEvent& e)
 
 void WaveformView::mouseUp (const juce::MouseEvent&)
 {
+    if (dragMode == DragMode::marker)
+    {
+        dragMode = DragMode::none;
+        const int index = markerDragIndex;
+        markerDragIndex = -1;
+        if (dragMoved)
+        {
+            if (onMarkersEdited)
+                onMarkersEdited ("Move Marker", markersBefore);
+        }
+        else if (doc != nullptr && juce::isPositiveAndBelow (index, doc->markers.size()))
+        {
+            const auto position = doc->markers.items[(size_t) index].position;
+            doc->clearSelection();
+            doc->cursor = position;
+            if (onCursorSet != nullptr)
+                onCursorSet (position);
+        }
+        repaint();
+        return;
+    }
+
     if (dragMode == DragMode::envelope)
     {
         dragMode = DragMode::none;
@@ -1098,6 +1241,12 @@ void WaveformView::mouseUp (const juce::MouseEvent&)
 
 void WaveformView::mouseMove (const juce::MouseEvent& e)
 {
+    if (markerFlagAt (e.getPosition()) >= 0)
+    {
+        setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+        return;
+    }
+
     if (envelopeMode && ! spectrogram && doc != nullptr && doc->isReady())
     {
         const int hover = envelopePointAt (e.getPosition());

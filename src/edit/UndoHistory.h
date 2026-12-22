@@ -3,6 +3,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <deque>
 #include "edit/Envelope.h"
+#include "edit/Markers.h"
 
 namespace pointwave
 {
@@ -17,6 +18,9 @@ struct EditStep
     // The volume envelope before and after (audio edits move it along with the samples).
     Envelope envelopeBefore, envelopeAfter;
     bool envelopeOnly = false; // only the envelope changed: no samples to swap
+
+    // Markers before and after (audio edits move them with the samples).
+    MarkerList markersBefore, markersAfter;
 
     juce::int64 cursorBefore = 0, selStartBefore = 0, selEndBefore = 0;
     juce::int64 cursorAfter = 0, selStartAfter = 0, selEndAfter = 0;

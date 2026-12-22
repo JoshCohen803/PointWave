@@ -10,6 +10,7 @@
 #include "audio/Recorder.h"
 #include "ui/RecordingPanel.h"
 #include "ui/FileList.h"
+#include "ui/MarkerPanel.h"
 #include "ui/LevelMeter.h"
 #include "ui/OutputPanel.h"
 #include "ui/StatusBar.h"
@@ -114,6 +115,26 @@ private:
     void publishEnvelope();
     void envelopeStateChanged (AudioDocument&);
     void pushEnvelopeEdit (AudioDocument&, const juce::String& name, const Envelope& before);
+
+    // Markers (MainComponentMarkers.cpp)
+    MarkerList* activeMarkers();
+    double markerRate() const;
+    juce::int64 markerLength();
+    juce::int64 markerCursor();
+    void goToMarkerPosition (juce::int64 position);
+    void changeMarkers (const juce::String& name, const std::function<void (MarkerList&)>& change);
+    void pushMarkerEdit (AudioDocument&, const juce::String& name, const MarkerList& before);
+    void markersChanged (AudioDocument&);
+    void markersChanged();
+    void addMarker();
+    void jumpToMarker (bool forward);
+    void goToMarker (int index);
+    int markerAtCursor();
+    void renameMarker (int index);
+    void deleteMarker (int index);
+    void deleteAllMarkers();
+    void showMarkerPanel (bool show);
+    void setupMarkers();
     void clearEnvelope();
     void applyEnvelopeToAudio();
     // Recording (MainComponentRecord.cpp).
@@ -236,6 +257,8 @@ private:
     Toolbar toolbar;
     UpdateBar updateBar { updates };
     FileList fileList { docs };
+    MarkerPanel markerPanel;
+    bool markerPanelShown = false, markerPanelClosedByUser = false;
     WaveformView waveform;
     Session session;
     MultitrackView multitrackView { session };

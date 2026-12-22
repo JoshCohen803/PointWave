@@ -5,6 +5,7 @@
 #include <functional>
 #include <memory>
 #include <vector>
+#include "edit/Markers.h"
 
 namespace pointwave
 {
@@ -45,6 +46,7 @@ struct LoadResult
     int bitsPerSample = 0;
     bool isCompressed = false;
     juce::String error;
+    MarkerList markers; // WAV cue points
 };
 
 // Decodes a whole file into memory. Runs on a background thread.

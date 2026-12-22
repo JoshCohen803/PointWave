@@ -84,6 +84,7 @@ struct Session
 {
     std::vector<Track> tracks;
     double sampleRate = 0.0; // set by the first clip added; the mix runs at this rate
+    MarkerList markers;      // positions in session samples (at sampleRate)
 
     double lengthSeconds() const noexcept;
     bool hasClips() const noexcept;

@@ -42,6 +42,12 @@ public:
     std::function<void()> onEnvelopeChanging;                                    // while dragging (to hear it live)
     std::function<void (const juce::String& name, const Envelope& before)> onEnvelopeEdited; // one undo step
 
+    // Markers: a line and a flag along the top of the lanes. Click a flag to put the cursor there,
+    // drag it to move the marker, double-click to rename, right-click for Rename and Delete.
+    std::function<void (const juce::String& name, const MarkerList& before)> onMarkersEdited; // one undo step
+    std::function<void (int index)> onMarkerRename;
+    std::function<void (int index)> onMarkerDelete;
+
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -51,7 +57,7 @@ public:
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
 private:
-    enum class DragMode { none, select, overview, envelope };
+    enum class DragMode { none, select, overview, envelope, marker };
 
     void scrollBarMoved (juce::ScrollBar*, double newRangeStart) override;
 
@@ -64,6 +70,10 @@ private:
     void paintRuler (juce::Graphics&);
     void paintEmpty (juce::Graphics&);
     void paintEnvelope (juce::Graphics&, juce::Rectangle<int> lane);
+    void paintMarkers (juce::Graphics&);
+    juce::Rectangle<float> markerFlag (int index) const;
+    int markerFlagAt (juce::Point<int>) const;
+    bool markerMouseDown (const juce::MouseEvent&);
 
     float envelopeYForGain (float gain, juce::Rectangle<int> lane) const;
     float envelopeGainForY (float y, juce::Rectangle<int> lane) const;
@@ -98,6 +108,8 @@ private:
     bool envelopeMode = false;
     int envDragIndex = -1, envHoverIndex = -1, envDragLane = 0;
     bool envAdded = false;
+    int markerDragIndex = -1;
+    MarkerList markersBefore;
     Envelope envBefore;
     static constexpr float envelopeMargin = 6.0f;
 

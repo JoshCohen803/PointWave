@@ -12,6 +12,7 @@ A Windows audio editor for radio production.
 - Always-visible Volume and Speed controls beside the meters. Volume changes only what you hear (not the file or the meters) and is remembered. Speed plays from 0.5x to 3x without changing the pitch (quick buttons for 1x, 1.25x, 1.5x and 2x; double-click the slider for 1x). Both work while audio plays, in waveform and multitrack.
 - Loudness: integrated and short-term LUFS and true peak in the status bar, plus Analyze > Loudness Statistics for the whole file or a selection.
 - Editing: cut, copy, paste, delete and trim, with undo/redo (the last 200 edits per file).
+- Markers: press M to add one at the cursor (or, while playing, where you are listening). Markers show as mint flags across the top of the waveform (on the ruler in multitrack); click a flag to put the cursor there, drag it to move the marker, double-click it to rename it, right-click it to rename or delete it. Keys 1 to 9 jump to markers 1 to 9 (as in Reaper), Ctrl+Shift+Left / Right jump to the previous / next marker, and Shift+M renames the marker at the cursor. View > Markers List (Ctrl+Alt+M) shows them all under Files: click one to go there, double-click to rename. Markers move with cuts and pastes, can be undone, and are saved in WAV files as cue points with names (which ocenaudio, Audition and Reaper read, and PointWave reads back from their files). A multitrack project keeps its own markers in the .pwsession.
 - Volume envelope (the envelope button, or E): an orange line over the waveform on its own dB scale. Click the line to add a point, drag points to ramp the level down and back up (Shift+drag changes only the level), double-click or right-click a point to remove it. You hear it straight away, even while playing; it moves with cuts and pastes, can be undone, and is written into the file when you save. Edit > Apply Volume Envelope writes it in now; Edit > Clear Volume Envelope removes it.
 - Effects (on the selection, or the whole file without one): Fade In/Out, Gain, Normalize, Loudness Normalize (LUFS target with a true-peak ceiling), Even Out Volume, Compressor, Limiter, Noise Gate, Filter/EQ (high-pass, low-pass, shelves, bell, notch), Reverb, Echo, Reverse, Invert Polarity, Remove DC Offset, Silence. Effects with settings have Preview, which loops up to 30 seconds of the processed audio while you adjust them. Long files are processed in the background (Esc cancels). Every effect can be undone.
 - Save to WAV (16-bit, 24-bit or 32-bit float) or FLAC. Saving to MP3 is done with Render. Saving writes a temporary file first, so a failed save never damages the original. PointWave asks before closing a file with unsaved changes.
@@ -33,7 +34,7 @@ A Windows audio editor for radio production.
 - Resizable panels: drag the gaps between the Files list, the workspace, the meters and the Volume/Speed panel. Sizes are remembered; double-click a gap to reset it.
 - A modern dark interface (with a light theme), an interface size setting (100–150%) and a choice of audio output device (Settings).
 
-Not yet: markers (in progress).
+Not yet: splitting a render at markers (in progress).
 
 ## Keyboard shortcuts
 
@@ -60,6 +61,10 @@ These follow ocenaudio where it has an equivalent. Help > Keyboard Shortcuts (or
 | Zoom in / out | Ctrl+= (or Ctrl+numpad +) / Ctrl+- |
 | Zoom out fully | Ctrl+0 |
 | Zoom to selection | Ctrl+/ |
+| Add marker / rename marker at the cursor | M / Shift+M |
+| Go to marker 1-9 | 1 ... 9 |
+| Previous / next marker | Ctrl+Shift+Left / Ctrl+Shift+Right |
+| Markers list | Ctrl+Alt+M |
 | Scroll back / forward one screen | Page Up / Page Down |
 | Volume envelope on/off | E |
 | Waveform view / spectrogram view / multitrack | Ctrl+1 / Ctrl+2 / Ctrl+3 |

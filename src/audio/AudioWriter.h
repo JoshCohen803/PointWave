@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio/AudioData.h"
+#include "edit/Markers.h"
 
 namespace pointwave
 {
@@ -8,6 +9,7 @@ struct SaveOptions
 {
     int bitsPerSample = 16;   // 16, 24 or 32 (32 = float for WAV)
     bool dither = false;      // TPDF dither when reducing to 16-bit
+    MarkerList markers;       // written as cue points (WAV only)
 };
 
 // Writes audio to a WAV or FLAC file (chosen by extension). Writes a temporary file

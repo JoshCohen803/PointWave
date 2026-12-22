@@ -31,6 +31,12 @@ juce::String saveAudioFile (const AudioData& data, const juce::File& target, con
                                  .withBitsPerSample (bits)
                                  .withSampleFormat (bits == 32 ? juce::AudioFormatWriterOptions::SampleFormat::floatingPoint
                                                                : juce::AudioFormatWriterOptions::SampleFormat::integral);
+        if (target.hasFileExtension ("wav") && ! options.markers.isEmpty())
+        {
+            std::unordered_map<juce::String, juce::String> metadata;
+            options.markers.writeTo (metadata);
+            writerOptions = writerOptions.withMetadataValues (metadata);
+        }
 
         auto writer = format->createWriterFor (stream, writerOptions);
         if (writer == nullptr)

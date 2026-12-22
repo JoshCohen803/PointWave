@@ -121,6 +121,7 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
     outputPanel.onSpeedChange = [this] (double x) { engine.setSpeed (x); };
     outputPanel.setVolumeDb (appProperties.getUserSettings()->getDoubleValue ("playbackVolumeDb", 0.0));
     setupMultitrack();
+    setupMarkers();
     setupSplitters();
 
     addChildComponent (updateBar);
@@ -187,7 +188,15 @@ void MainComponent::resized()
     r.reduce (10, 2);
     // Panel sizes can be dragged (the gutters are splitters); keep the workspace usable.
     const int filesW = juce::jlimit (180, juce::jmax (180, r.getWidth() * 45 / 100), filesWidth > 0 ? filesWidth : juce::jlimit (250, 340, getWidth() / 5));
-    fileList.setBounds (r.removeFromLeft (filesW));
+    {
+        auto column = r.removeFromLeft (filesW);
+        if (markerPanelShown)
+        {
+            markerPanel.setBounds (column.removeFromBottom (juce::jlimit (150, juce::jmax (150, column.getHeight() - 200), column.getHeight() * 2 / 5)));
+            column.removeFromBottom (10);
+        }
+        fileList.setBounds (column);
+    }
     filesSplitter.setBounds (r.removeFromLeft (10));
     const int sideW = juce::jlimit (130, juce::jmax (130, juce::jmin (420, r.getWidth() - 400)), sideWidth > 0 ? sideWidth : 164);
     auto side = r.removeFromRight (sideW);
@@ -303,6 +312,8 @@ void MainComponent::onLoadFinished (const std::shared_ptr<AudioDocument>& doc, L
         doc->formatName = result.formatName;
         doc->bitsPerSample = result.bitsPerSample;
         doc->isCompressed = result.isCompressed;
+        doc->markers = std::move (result.markers);
+        markerPanel.refresh();
         startLoudnessAnalysis (doc);
     }
     else
@@ -410,6 +421,7 @@ void MainComponent::setActive (int index)
         stopPlayback();
 
     active = juce::isPositiveAndBelow (index, (int) docs.size()) ? index : -1;
+    markerPanel.refresh();
     auto doc = active >= 0 ? docs[(size_t) active] : nullptr;
 
     engine.setSource (doc != nullptr ? doc->data : nullptr, envelopeOf (doc.get()));
@@ -1002,6 +1014,20 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             menu.addCommandItem (&commands, CommandIDs::editApplyEnvelope);
             menu.addCommandItem (&commands, CommandIDs::editClearEnvelope);
             menu.addSeparator();
+            {
+                juce::PopupMenu markerMenu;
+                for (auto id : { CommandIDs::markerAdd, CommandIDs::markerRename, CommandIDs::markerDelete, CommandIDs::markerDeleteAll })
+                    markerMenu.addCommandItem (&commands, id);
+                markerMenu.addSeparator();
+                markerMenu.addCommandItem (&commands, CommandIDs::markerPrevious);
+                markerMenu.addCommandItem (&commands, CommandIDs::markerNext);
+                for (int i = 0; i < maxMarkerGoto; ++i)
+                    markerMenu.addCommandItem (&commands, markerGotoBase + i);
+                markerMenu.addSeparator();
+                markerMenu.addCommandItem (&commands, CommandIDs::viewMarkers);
+                menu.addSubMenu ("Markers", markerMenu);
+            }
+            menu.addSeparator();
             menu.addCommandItem (&commands, CommandIDs::editSelectAll);
             menu.addCommandItem (&commands, CommandIDs::editSelectNone);
             menu.addSeparator();
@@ -1022,6 +1048,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             menu.addCommandItem (&commands, CommandIDs::viewMultitrack);
             menu.addSeparator();
             menu.addCommandItem (&commands, CommandIDs::viewEnvelope);
+            menu.addCommandItem (&commands, CommandIDs::viewMarkers);
             menu.addCommandItem (&commands, CommandIDs::viewDarkTheme);
             break;
 
@@ -1037,6 +1064,8 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             menu.addCommandItem (&commands, CommandIDs::transportGoToEnd);
             menu.addCommandItem (&commands, CommandIDs::navPreviousEdge);
             menu.addCommandItem (&commands, CommandIDs::navNextEdge);
+            menu.addCommandItem (&commands, CommandIDs::markerPrevious);
+            menu.addCommandItem (&commands, CommandIDs::markerNext);
             menu.addCommandItem (&commands, CommandIDs::navCursorLeft);
             menu.addCommandItem (&commands, CommandIDs::navCursorRight);
             menu.addCommandItem (&commands, CommandIDs::navTrackUp);
@@ -1115,6 +1144,10 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
             c.add (effectBase + (int) i);
 
     c.add (CommandIDs::helpKeyboardShortcuts);
+    c.addArray ({ CommandIDs::markerAdd, CommandIDs::markerNext, CommandIDs::markerPrevious, CommandIDs::markerRename,
+                  CommandIDs::markerDelete, CommandIDs::markerDeleteAll, CommandIDs::viewMarkers });
+    for (int i = 0; i < maxMarkerGoto; ++i)
+        c.add (markerGotoBase + i);
     const auto presets = loadRenderPresets (*appProperties.getUserSettings());
     for (int i = 0; i < juce::jmin ((int) presets.size(), maxRenderPresets); ++i)
         c.add (renderPresetBase + i);
@@ -1573,8 +1606,50 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setInfo ("Keyboard Shortcuts...", "See every action and change its keys; import keys from Reaper or ocenaudio", "Help", 0);
             break;
 
+        case CommandIDs::markerAdd:
+            info.setInfo ("Add Marker", "Add a marker at the cursor (or where you are listening, while playing)", "Markers", 0);
+            info.addDefaultKeypress ('m', 0);
+            info.setActive (activeMarkers() != nullptr);
+            break;
+        case CommandIDs::markerNext:
+            info.setInfo ("Next Marker", "Move the cursor to the next marker", "Markers", 0);
+            info.addDefaultKeypress (juce::KeyPress::rightKey, ctrl | juce::ModifierKeys::shiftModifier);
+            info.setActive (activeMarkers() != nullptr && ! activeMarkers()->isEmpty());
+            break;
+        case CommandIDs::markerPrevious:
+            info.setInfo ("Previous Marker", "Move the cursor to the previous marker", "Markers", 0);
+            info.addDefaultKeypress (juce::KeyPress::leftKey, ctrl | juce::ModifierKeys::shiftModifier);
+            info.setActive (activeMarkers() != nullptr && ! activeMarkers()->isEmpty());
+            break;
+        case CommandIDs::markerRename:
+            info.setInfo ("Rename Marker...", "Rename the marker at the cursor (or the last one before it)", "Markers", 0);
+            info.addDefaultKeypress ('m', juce::ModifierKeys::shiftModifier);
+            info.setActive (markerAtCursor() >= 0);
+            break;
+        case CommandIDs::markerDelete:
+            info.setInfo ("Delete Marker", "Delete the marker at the cursor (or the last one before it)", "Markers", 0);
+            info.setActive (markerAtCursor() >= 0);
+            break;
+        case CommandIDs::markerDeleteAll:
+            info.setInfo ("Delete All Markers", "Delete every marker in this file (or project)", "Markers", 0);
+            info.setActive (activeMarkers() != nullptr && ! activeMarkers()->isEmpty());
+            break;
+        case CommandIDs::viewMarkers:
+            info.setInfo ("Markers List", "Show or hide the list of markers under Files", "View", 0);
+            info.addDefaultKeypress ('m', ctrl | juce::ModifierKeys::altModifier);
+            info.setTicked (markerPanelShown);
+            break;
+
         default:
         {
+            if (juce::isPositiveAndBelow (id - markerGotoBase, maxMarkerGoto))
+            {
+                const int n = id - markerGotoBase;
+                info.setInfo ("Go to Marker " + juce::String (n + 1), "Move the cursor to marker " + juce::String (n + 1), "Markers", 0);
+                info.addDefaultKeypress ('1' + n, 0);
+                info.setActive (activeMarkers() != nullptr && n < activeMarkers()->size());
+                break;
+            }
             if (juce::isPositiveAndBelow (id - renderPresetBase, maxRenderPresets))
             {
                 const auto presets = loadRenderPresets (*appProperties.getUserSettings());
@@ -1751,8 +1826,20 @@ bool MainComponent::perform (const InvocationInfo& invocation)
         case CommandIDs::analyzeLoudness:       showLoudnessStatistics(); return true;
         case CommandIDs::helpCheckForUpdates:   updates.checkNow(); showSettings (1); return true;
         case CommandIDs::helpKeyboardShortcuts: showKeyboardShortcuts(); return true;
+        case CommandIDs::markerAdd:             addMarker(); return true;
+        case CommandIDs::markerNext:            jumpToMarker (true); return true;
+        case CommandIDs::markerPrevious:        jumpToMarker (false); return true;
+        case CommandIDs::markerRename:          renameMarker (markerAtCursor()); return true;
+        case CommandIDs::markerDelete:          deleteMarker (markerAtCursor()); return true;
+        case CommandIDs::markerDeleteAll:       deleteAllMarkers(); return true;
+        case CommandIDs::viewMarkers:           markerPanelClosedByUser = markerPanelShown; showMarkerPanel (! markerPanelShown); return true;
         case CommandIDs::helpAbout:             showAbout(); return true;
         default:
+            if (juce::isPositiveAndBelow (invocation.commandID - markerGotoBase, maxMarkerGoto))
+            {
+                goToMarker (invocation.commandID - markerGotoBase);
+                return true;
+            }
             if (juce::isPositiveAndBelow (invocation.commandID - renderPresetBase, maxRenderPresets))
             {
                 showRenderDialog (invocation.commandID - renderPresetBase);

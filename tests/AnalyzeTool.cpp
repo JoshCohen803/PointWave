@@ -6,6 +6,7 @@
 //   PointWaveTests stretch           checks the playback-speed time stretcher (exit code 1 = fail)
 //   PointWaveTests envelope          checks the volume envelope (exit code 1 = fail)
 //   PointWaveTests render            checks MP3/WAV/FLAC rendering (exit code 1 = fail)
+//   PointWaveTests markers           checks markers and WAV cue points (exit code 1 = fail)
 #include "analysis/Loudness.h"
 #include "tests/EffectsTest.h"
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -15,6 +16,7 @@ int runMultitrackTests();
 int runStretchTests();
 int runEnvelopeTests();
 int runRenderTests();
+int runMarkerTests();
 
 int main (int argc, char* argv[])
 {
@@ -26,6 +28,8 @@ int main (int argc, char* argv[])
         return runEnvelopeTests() == 0 ? 0 : 1;
     if (argc >= 2 && juce::String (argv[1]) == "render")
         return runRenderTests() == 0 ? 0 : 1;
+    if (argc >= 2 && juce::String (argv[1]) == "markers")
+        return runMarkerTests() == 0 ? 0 : 1;
 
     if (argc >= 2 && juce::String (argv[1]) == "effects")
         return runEffectTests() == 0 ? 0 : 1;

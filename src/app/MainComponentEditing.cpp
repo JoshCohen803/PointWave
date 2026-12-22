@@ -104,9 +104,13 @@ void MainComponent::applyEdit (AudioDocument& document, const juce::String& name
         step.envelopeBefore = doc->envelope;
         step.envelopeAfter = doc->envelope;
         step.envelopeAfter.replaceRange (start, removeLength, insert.getNumSamples());
+        step.markersBefore = doc->markers;
+        step.markersAfter = doc->markers;
+        step.markersAfter.replaceRange (start, removeLength, insert.getNumSamples());
 
         auto newData = edit::replaceRange (*doc->data, start, removeLength, insert);
         doc->envelope = step.envelopeAfter;
+        doc->markers = step.markersAfter;
 
         doc->history.push (std::move (step));
         doc->processed = doc->processed || isProcessing;
@@ -134,6 +138,8 @@ void MainComponent::undo()
     {
         const auto& step = doc->history.nextUndo();
         doc->envelope = step.envelopeBefore;
+        doc->markers = step.markersBefore;
+        markersChanged (*doc);
         doc->cursor = step.cursorBefore;
         doc->selStart = step.selStartBefore;
         doc->selEnd = step.selEndBefore;
@@ -166,6 +172,8 @@ void MainComponent::redo()
     {
         const auto& step = doc->history.nextRedo();
         doc->envelope = step.envelopeAfter;
+        doc->markers = step.markersAfter;
+        markersChanged (*doc);
         doc->cursor = step.cursorAfter;
         doc->selStart = step.selStartAfter;
         doc->selEnd = step.selEndAfter;
@@ -629,6 +637,7 @@ void MainComponent::startSave (std::shared_ptr<AudioDocument> doc, juce::File ta
     doc->saving = true;
     doc->saveProgress = 0.0f;
     const auto data = doc->data;                  // immutable snapshot: edits can carry on meanwhile
+    options.markers = doc->markers;              // written as WAV cue points
     const auto envelope = envelopeOf (doc.get());  // written into the file (the open document keeps its envelope)
     const auto stateId = doc->history.currentId();
     juce::Component::SafePointer<MainComponent> safeThis (this);
@@ -859,6 +868,7 @@ void MainComponent::pushEnvelopeEdit (AudioDocument& doc, const juce::String& na
     step.envelopeBefore = before;
     step.envelopeAfter = doc.envelope;
     step.cursorBefore = step.cursorAfter = doc.cursor;
+    step.markersBefore = step.markersAfter = doc.markers;
     step.selStartBefore = step.selStartAfter = doc.selStart;
     step.selEndBefore = step.selEndAfter = doc.selEnd;
     doc.history.push (std::move (step));

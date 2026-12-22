@@ -17,7 +17,7 @@ inline juce::Colour windowBg, panelBg, controlBg, menuBg, border, text, textDim,
                     lcdBg, lcdText, lcdLabel,
                     // Meter
                     meterLow, meterMid, meterHigh, meterTrack,
-                    playingDot, envelope;
+                    playingDot, envelope, marker;
 
 inline bool darkMode = true;
 inline bool isDark() { return darkMode; }
@@ -75,6 +75,7 @@ inline void setDark (bool dark)
         meterTrack   = C (0xff26282c);
         playingDot   = C (0xff3ddc84);
         envelope     = C (0xffffc14d);
+        marker       = C (0xff3ee0b4); // mint: apart from the blue wave, red cursor and amber envelope
     }
     else
     {
@@ -119,6 +120,7 @@ inline void setDark (bool dark)
         meterTrack   = C (0xffdde0e5);
         playingDot   = C (0xff1fae5c);
         envelope     = C (0xffd98200);
+        marker       = C (0xff0b8a68);
     }
 
     meterLow  = C (0xff2fd27a);

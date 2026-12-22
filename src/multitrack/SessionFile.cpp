@@ -55,6 +55,12 @@ juce::String saveSessionFile (Session& session, const juce::File& target)
     juce::XmlElement root ("PointWaveSession");
     root.setAttribute ("version", 2);
     root.setAttribute ("sampleRate", session.sampleRate);
+    for (const auto& m : session.markers.items)
+    {
+        auto* marker = root.createNewChildElement ("Marker");
+        marker->setAttribute ("time", session.sampleRate > 0.0 ? (double) m.position / session.sampleRate : 0.0);
+        marker->setAttribute ("name", m.name);
+    }
 
     for (const auto& track : session.tracks)
     {
@@ -216,6 +222,11 @@ LoadedSession loadSessionFile (const juce::File& file, const std::function<bool(
                 result.session.sampleRate = t.clips.front().data->sampleRate;
                 break;
             }
+
+    if (result.session.sampleRate > 0.0)
+        for (auto* m : root->getChildWithTagNameIterator ("Marker"))
+            result.session.markers.add ((juce::int64) std::llround (m->getDoubleAttribute ("time") * result.session.sampleRate),
+                                        m->getStringAttribute ("name", result.session.markers.nextName()));
 
     return result;
 }

@@ -3,6 +3,7 @@
 #include "audio/AudioData.h"
 #include "analysis/Loudness.h"
 #include "edit/UndoHistory.h"
+#include "edit/Markers.h"
 #include <optional>
 
 namespace pointwave
@@ -26,6 +27,7 @@ struct AudioDocument
     std::optional<LoudnessStats> loudness; // whole-file loudness, once analysed
 
     Envelope envelope;               // volume envelope: heard live, written into the file on save
+    MarkerList markers;              // named points (M); saved as WAV cue points
 
     UndoHistory history;
     bool untitled = false;           // made in PointWave (a mixdown): never saved, so Save asks for a name

@@ -90,6 +90,14 @@ enum CommandIDs : int
 
     // Keyboard shortcuts (6.9)
     helpKeyboardShortcuts,
+    // Markers (6.10)
+    markerAdd,
+    markerNext,
+    markerPrevious,
+    markerRename,
+    markerDelete,
+    markerDeleteAll,
+    viewMarkers,
 };
 
 // Effects > (built-in effect N) is effectBase + N (index into builtInEffects()).
@@ -99,4 +107,7 @@ constexpr int recentSessionBase = 0x7000;
 // File > Render Preset > (N) is renderPresetBase + N (an action that can go on a key).
 constexpr int renderPresetBase = 0x7100;
 constexpr int maxRenderPresets = 64;
+// Go to marker N (keys 1-9, as in Reaper) is markerGotoBase + N - 1.
+constexpr int markerGotoBase = 0x7200;
+constexpr int maxMarkerGoto = 9;
 } // namespace pointwave

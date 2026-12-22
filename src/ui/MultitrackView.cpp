@@ -862,6 +862,9 @@ void MultitrackView::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
+    if (markerMouseDown (e))
+        return;
+
     if (rulerArea.contains (e.getPosition()))
     {
         // Click or drag along the ruler to place the cursor.
@@ -961,6 +964,17 @@ void MultitrackView::mouseDown (const juce::MouseEvent& e)
 
 void MultitrackView::mouseDrag (const juce::MouseEvent& e)
 {
+    if (dragMode == DragMode::marker)
+    {
+        if (! dragStarted && std::abs (e.getDistanceFromDragStartX()) < 3)
+            return;
+        dragStarted = true;
+        const auto seconds = juce::jlimit (0.0, juce::jmax (0.0, session.lengthSeconds()), secondsForX ((float) e.x));
+        markerDragIndex = session.markers.move (markerDragIndex, (juce::int64) std::llround (seconds * session.sampleRate));
+        repaint();
+        return;
+    }
+
     if (dragMode == DragMode::pan)
     {
         viewStart = panStartView - e.getDistanceFromDragStartX() * secondsPerPixel;
@@ -1088,6 +1102,27 @@ void MultitrackView::mouseDrag (const juce::MouseEvent& e)
 
 void MultitrackView::mouseUp (const juce::MouseEvent&)
 {
+    if (dragMode == DragMode::marker)
+    {
+        dragMode = DragMode::none;
+        const int index = markerDragIndex;
+        markerDragIndex = -1;
+        if (dragStarted)
+        {
+            dragStarted = false;
+            if (onMarkersEdited)
+                onMarkersEdited ("Move Marker", markersBefore);
+        }
+        else if (juce::isPositiveAndBelow (index, session.markers.size()))
+        {
+            setCursor ((double) session.markers.items[(size_t) index].position / session.sampleRate);
+            if (onCursorSet)
+                onCursorSet (cursor);
+        }
+        repaint();
+        return;
+    }
+
     if (dragMode == DragMode::scrub && onCursorSet)
         onCursorSet (cursor);
 
@@ -1117,6 +1152,12 @@ void MultitrackView::mouseUp (const juce::MouseEvent&)
 
 void MultitrackView::mouseMove (const juce::MouseEvent& e)
 {
+    if (markerFlagAt (e.getPosition()) >= 0)
+    {
+        setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+        return;
+    }
+
     const auto newHover = hitTest (e.getPosition());
     const bool hoverChanged = newHover.ref != hover.ref || newHover.mode != hover.mode || newHover.point != hover.point;
     hover = newHover;
@@ -1382,6 +1423,13 @@ void MultitrackView::paint (juce::Graphics& g)
 
         // Cursor and playhead
         const float top = (float) lanesArea.getY(), bottom = (float) lanesArea.getBottom();
+        if (session.sampleRate > 0.0)
+            for (int i = 0; i < session.markers.size(); ++i)
+            {
+                g.setColour (theme::marker.withAlpha (i == markerDragIndex ? 1.0f : 0.8f));
+                g.fillRect (std::floor (xForSeconds ((double) session.markers.items[(size_t) i].position / session.sampleRate)), top,
+                            i == markerDragIndex ? 2.0f : 1.0f, bottom - top);
+            }
         const auto cx = xForSeconds (cursor);
         g.setColour (theme::cursor);
         for (float y = top; y < bottom; y += 7.0f)
@@ -1398,6 +1446,7 @@ void MultitrackView::paint (juce::Graphics& g)
     }
 
     paintRuler (g);
+    paintMarkerFlags (g);
 
     // The time under the mouse: a faint line through the tracks and its time on the ruler.
     if (hoverX >= lanesArea.getX() && hoverX < lanesArea.getRight() && dragInfo.isEmpty())
@@ -1650,6 +1699,86 @@ double MultitrackView::rulerStep() const
         if (s * pxPerSecond >= 110.0)
             return s;
     return steps[std::size (steps) - 1];
+}
+
+// --- Markers -------------------------------------------------------------------------
+
+juce::Rectangle<float> MultitrackView::markerFlag (int index) const
+{
+    const auto& m = session.markers.items[(size_t) index];
+    const auto label = juce::String (index + 1) + "  " + m.name;
+    const auto width = juce::jlimit (24.0f, 180.0f, juce::GlyphArrangement::getStringWidth (theme::semiboldFont (12.5f), label) + 14.0f);
+    const auto x = std::floor (xForSeconds ((double) m.position / juce::jmax (1.0, session.sampleRate)));
+    return { x, (float) rulerArea.getY() + 4.0f, width, 20.0f };
+}
+
+int MultitrackView::markerFlagAt (juce::Point<int> p) const
+{
+    if (session.sampleRate <= 0.0 || ! rulerArea.contains (p))
+        return -1;
+    for (int i = session.markers.size(); --i >= 0;)
+        if (markerFlag (i).expanded (2.0f, 2.0f).contains (p.toFloat()))
+            return i;
+    return -1;
+}
+
+void MultitrackView::paintMarkerFlags (juce::Graphics& g)
+{
+    if (session.markers.isEmpty() || session.sampleRate <= 0.0)
+        return;
+    const juce::Graphics::ScopedSaveState state (g);
+    g.reduceClipRegion (rulerArea);
+    g.setFont (theme::semiboldFont (12.5f));
+    for (int i = 0; i < session.markers.size(); ++i)
+    {
+        const auto flag = markerFlag (i);
+        juce::Path shape;
+        shape.addRoundedRectangle (flag.getX(), flag.getY(), flag.getWidth(), flag.getHeight(), 4.0f, 4.0f, false, true, false, true);
+        g.setColour (theme::marker);
+        g.fillPath (shape);
+        g.setColour (juce::Colour (0xff10261f));
+        g.drawText (juce::String (i + 1) + "  " + session.markers.items[(size_t) i].name,
+                    flag.withTrimmedLeft (6.0f).withTrimmedRight (6.0f), juce::Justification::centredLeft, true);
+    }
+}
+
+bool MultitrackView::markerMouseDown (const juce::MouseEvent& e)
+{
+    const int index = markerFlagAt (e.getPosition());
+    if (index < 0)
+        return false;
+
+    if (e.mods.isPopupMenu())
+    {
+        juce::PopupMenu menu;
+        menu.addItem (1, "Rename Marker...");
+        menu.addItem (2, "Delete Marker");
+        juce::Component::SafePointer<MultitrackView> safe (this);
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(),
+                            [safe, index] (int result)
+                            {
+                                auto* self = safe.getComponent();
+                                if (self == nullptr)
+                                    return;
+                                if (result == 1 && self->onMarkerRename)
+                                    self->onMarkerRename (index);
+                                else if (result == 2 && self->onMarkerDelete)
+                                    self->onMarkerDelete (index);
+                            });
+        return true;
+    }
+
+    if (e.getNumberOfClicks() >= 2)
+    {
+        if (onMarkerRename)
+            onMarkerRename (index);
+        return true;
+    }
+
+    dragMode = DragMode::marker;
+    markerDragIndex = index;
+    markersBefore = session.markers;
+    return true;
 }
 
 void MultitrackView::paintRuler (juce::Graphics& g)

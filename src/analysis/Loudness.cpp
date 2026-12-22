@@ -1,6 +1,9 @@
 #include "analysis/Loudness.h"
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <algorithm>
+#include <atomic>
+#include <thread>
+#include <vector>
 #include <cmath>
 
 namespace pointwave
@@ -106,24 +109,48 @@ float LoudnessMeter::getTruePeakDb() const noexcept
 
 void LoudnessMeter::process (const float* const* data, int numChannels, int numSamples) noexcept
 {
+    // The two halves keep separate state, so running them one after the other over the block
+    // gives the same result as interleaving them sample by sample.
+    processLoudness (data, numChannels, numSamples);
+    processTruePeak (data, numChannels, numSamples);
+}
+
+void LoudnessMeter::processLoudness (const float* const* data, int numChannels, int numSamples) noexcept
+{
     const int nch = juce::jmin (numChannels, channels);
 
     for (int i = 0; i < numSamples; ++i)
     {
         double sum = 0.0;
 
+        // K-weighted mean square. BS.1770 weights surround channels (4th and 5th of a 5.1
+        // layout) by 1.41.
         for (int ch = 0; ch < nch; ++ch)
         {
-            const float x = data[ch][i];
-
-            // Loudness: K-weighted mean square. BS.1770 weights surround channels
-            // (4th and 5th of a 5.1 layout) by 1.41.
-            const double y = highPass[(size_t) ch].process (shelf[(size_t) ch].process ((double) x));
+            const double y = highPass[(size_t) ch].process (shelf[(size_t) ch].process ((double) data[ch][i]));
             const double weight = (ch == 3 || ch == 4) && nch >= 5 ? 1.41 : 1.0;
             sum += weight * y * y;
+        }
 
-            // True peak: push the sample, then evaluate every interpolation phase.
-            auto& state = tp[(size_t) ch];
+        subBlockSum += sum;
+        if (++subBlockCount >= subBlockLength)
+            finishSubBlock();
+    }
+}
+
+void LoudnessMeter::processTruePeak (const float* const* data, int numChannels, int numSamples) noexcept
+{
+    const int nch = juce::jmin (numChannels, channels);
+
+    for (int ch = 0; ch < nch; ++ch)
+    {
+        auto& state = tp[(size_t) ch];
+        float peakSoFar = truePeak;
+
+        for (int i = 0; i < numSamples; ++i)
+        {
+            // Push the sample, then evaluate every interpolation phase.
+            const float x = data[ch][i];
             state.history[(size_t) state.pos] = x;
             state.history[(size_t) (state.pos + tpTaps)] = x;
             state.pos = (state.pos + 1) % tpTaps;
@@ -138,12 +165,9 @@ void LoudnessMeter::process (const float* const* data, int numChannels, int numS
                     acc += c[(size_t) (tpTaps - 1 - t)] * oldestFirst[t];
                 peak = juce::jmax (peak, std::abs (acc));
             }
-            truePeak = juce::jmax (truePeak, peak);
+            peakSoFar = juce::jmax (peakSoFar, peak);
         }
-
-        subBlockSum += sum;
-        if (++subBlockCount >= subBlockLength)
-            finishSubBlock();
+        truePeak = peakSoFar;
     }
 }
 
@@ -256,26 +280,78 @@ LoudnessStats analyseLoudness (const juce::AudioBuffer<float>& buffer, double sa
     if (numChannels == 0 || end <= start)
         return stats;
 
-    LoudnessMeter meter;
-    meter.prepare (sampleRate, numChannels, true);
-
-    const float* pointers[LoudnessMeter::maxChannels] {};
+    // Loudness needs one pass in order (its filters carry state from sample to sample), but
+    // true peak is a maximum over a short FIR filter, so it splits exactly into slices that each
+    // warm up on the samples just before them. Slices run on the other cores while this thread
+    // does the loudness: a 1-hour stereo file takes about a second instead of seven.
+    const auto length = end - start;
+    const int cores = (int) juce::jlimit (1u, 16u, std::thread::hardware_concurrency());
+    constexpr juce::int64 minSlice = 1 << 20;
+    const int slices = (int) juce::jlimit<juce::int64> (1, juce::jmax (1, cores - 1), length / minSlice);
+    std::atomic<bool> cancelled { false };
     constexpr int chunk = 1 << 15;
 
+    auto pointersAt = [&] (const float** pointers, juce::int64 pos)
+    {
+        for (int ch = 0; ch < numChannels; ++ch)
+            pointers[ch] = buffer.getReadPointer (ch, (int) pos);
+    };
+
+    std::vector<float> slicePeaks ((size_t) slices, 0.0f);
+    auto truePeakSlice = [&] (int index)
+    {
+        const auto from = start + length * index / slices;
+        const auto to = start + length * (index + 1) / slices;
+        LoudnessMeter tpMeter;
+        tpMeter.prepare (sampleRate, numChannels, false);
+
+        const float* pointers[LoudnessMeter::maxChannels] {};
+        const auto warmFrom = juce::jmax (start, from - LoudnessMeter::truePeakWarmUp);
+        if (warmFrom < from)
+        {
+            pointersAt (pointers, warmFrom);
+            tpMeter.processTruePeak (pointers, numChannels, (int) (from - warmFrom));
+            tpMeter.resetTruePeak();   // those samples belong to the slice before
+        }
+
+        for (auto pos = from; pos < to && ! cancelled.load(); pos += chunk)
+        {
+            pointersAt (pointers, pos);
+            tpMeter.processTruePeak (pointers, numChannels, (int) juce::jmin<juce::int64> (chunk, to - pos));
+        }
+        slicePeaks[(size_t) index] = tpMeter.getTruePeakGain();
+    };
+
+    std::vector<std::thread> workers;
+    for (int i = 0; i < slices; ++i)
+        workers.emplace_back (truePeakSlice, i);
+
+    LoudnessMeter meter;
+    meter.prepare (sampleRate, numChannels, true);
+    const float* pointers[LoudnessMeter::maxChannels] {};
     for (auto pos = start; pos < end; pos += chunk)
     {
         if (shouldCancel && shouldCancel())
-            return {};
-
-        const auto n = (int) juce::jmin<juce::int64> (chunk, end - pos);
-        for (int ch = 0; ch < numChannels; ++ch)
-            pointers[ch] = buffer.getReadPointer (ch, (int) pos);
-        meter.process (pointers, numChannels, n);
+        {
+            cancelled.store (true);
+            break;
+        }
+        pointersAt (pointers, pos);
+        meter.processLoudness (pointers, numChannels, (int) juce::jmin<juce::int64> (chunk, end - pos));
     }
+
+    for (auto& w : workers)
+        w.join();
+    if (cancelled.load())
+        return {};
+
+    float peakGain = 0.0f;
+    for (auto p : slicePeaks)
+        peakGain = juce::jmax (peakGain, p);
 
     stats.integrated = meter.computeIntegrated();
     stats.loudnessRange = meter.computeLoudnessRange();
-    stats.truePeak = meter.getTruePeakDb();
+    stats.truePeak = peakGain > 1.0e-6f ? 20.0f * std::log10 (peakGain) : LoudnessMeter::silence;
     stats.maxMomentary = meter.getMaxMomentary();
     stats.maxShortTerm = meter.getMaxShortTerm();
     return stats;

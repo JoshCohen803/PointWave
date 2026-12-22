@@ -23,6 +23,12 @@ public:
     void reset();
 
     void process (const float* const* channels, int numChannels, int numSamples) noexcept;
+    // The two halves of process(), for offline analysis that runs them on different threads.
+    void processLoudness (const float* const* channels, int numChannels, int numSamples) noexcept;
+    void processTruePeak (const float* const* channels, int numChannels, int numSamples) noexcept;
+    void resetTruePeak() noexcept   { truePeak = 0.0f; }
+    float getTruePeakGain() const noexcept { return truePeak; }
+    static constexpr int truePeakWarmUp = 24;   // samples of history the true-peak filter needs
 
     float getMomentary() const noexcept  { return momentary; }   // 400 ms, LUFS
     float getShortTerm() const noexcept  { return shortTerm; }   // 3 s, LUFS

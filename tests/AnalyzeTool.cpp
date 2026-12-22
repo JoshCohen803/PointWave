@@ -8,6 +8,7 @@
 //   PointWaveTests render            checks MP3/WAV/FLAC rendering (exit code 1 = fail)
 //   PointWaveTests markers           checks markers and WAV cue points (exit code 1 = fail)
 #include "analysis/Loudness.h"
+#include "audio/AudioData.h"
 #include "tests/EffectsTest.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <iostream>
@@ -30,6 +31,32 @@ int main (int argc, char* argv[])
         return runRenderTests() == 0 ? 0 : 1;
     if (argc >= 2 && juce::String (argv[1]) == "markers")
         return runMarkerTests() == 0 ? 0 : 1;
+
+    // bench <file>: time opening a file the way the app does (decode + peaks), then loudness.
+    if (argc >= 3 && juce::String (argv[1]) == "bench")
+    {
+        std::atomic<float> progress { 0.0f };
+        auto t0 = juce::Time::getMillisecondCounterHiRes();
+        auto result = pointwave::loadAudioFile (juce::File (juce::String (argv[2])), progress, [] { return false; });
+        auto t1 = juce::Time::getMillisecondCounterHiRes();
+        if (result.data == nullptr)
+        {
+            std::cout << "load failed: " << result.error << "\n";
+            return 1;
+        }
+        const auto stats = pointwave::analyseLoudness (result.data->buffer, result.data->sampleRate, 0, result.data->numSamples);
+        auto t2 = juce::Time::getMillisecondCounterHiRes();
+        // The same through the serial meter, to check the parallel analysis matches it exactly.
+        pointwave::LoudnessMeter serial;
+        serial.prepare (result.data->sampleRate, result.data->buffer.getNumChannels(), true);
+        serial.process (result.data->buffer.getArrayOfReadPointers(), result.data->buffer.getNumChannels(), result.data->buffer.getNumSamples());
+        auto t3 = juce::Time::getMillisecondCounterHiRes();
+        std::cout << "parallel: " << stats.integrated << " LUFS, " << stats.truePeak << " dBTP; serial (" << (t3 - t2) / 1000.0 << " s): "
+                  << serial.computeIntegrated() << " LUFS, " << serial.getTruePeakDb() << " dBTP\n";
+        std::cout << "length " << result.data->getLengthSeconds() << " s, load " << (t1 - t0) / 1000.0 << " s, loudness " << (t2 - t1) / 1000.0
+                  << " s (" << stats.integrated << " LUFS), memory " << (double) result.data->buffer.getNumChannels() * result.data->numSamples * 4 / 1048576.0 << " MB\n";
+        return 0;
+    }
 
     if (argc >= 2 && juce::String (argv[1]) == "effects")
         return runEffectTests() == 0 ? 0 : 1;

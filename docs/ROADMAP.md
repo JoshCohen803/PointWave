@@ -75,7 +75,7 @@ Release: **6.9**.
 |---|---|
 | Code signing | Sign the app and installer so Windows shows "PointWave" as a known publisher instead of a SmartScreen warning. Cheapest route for one person: Azure Trusted Signing (about $10/month), wired into the release workflow. **Needs Josh: an Azure account and identity check, about a week to approve.** Start this in January. |
 | Stable and beta update channels | Station PCs follow "stable"; Josh's PC follows "beta" (GitHub pre-releases). A release goes to stable only after Josh has used it. Settings > Updates gets the choice. |
-| Release safety | CI refuses a tag that doesn't match the version in CMakeLists.txt (what went wrong with 6.1.0), runs every test suite before publishing, and keeps the previous installer for rollback. |
+| Release safety | **Partly done (22 Dec):** the tag check was already there; releases now run every test suite before publishing. Still to do: keep the previous installer for rollback. Planned: CI refuses a tag that doesn't match the version in CMakeLists.txt (what went wrong with 6.1.0), runs every test suite before publishing, and keeps the previous installer for rollback. |
 | Installer | Option to install for all users (per-machine, for IT); file associations for .pwsession and "Open with PointWave" for WAV/MP3/FLAC; silent install switch for IT (`/VERYSILENT`); clean uninstall. |
 | Clean-machine testing | Fresh Windows 10 22H2 and Windows 11 VMs (or spare PCs): install, open, edit, record, render, update, uninstall. Checklist in docs/TESTING.md. |
 | Help | A 2-3 page guide (Help > User Guide) and a printable shortcut card. |

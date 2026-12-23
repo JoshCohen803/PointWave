@@ -57,6 +57,7 @@ inline juce::File writeUserGuide (juce::ApplicationCommandManager& commands, con
 <li><b>Undo</b> with {editUndo} and <b>redo</b> with {editRedo}. Every edit and effect can be undone.</li>
 <li><b>Effects</b> menu: fades, gain, normalize, Loudness Normalize, compressor, limiter, EQ and more. They work on the selection, or on the whole file if nothing is selected. Most have <b>Preview</b> so you can hear them first.</li>
 <li><b>Reduce Noise</b> (Effects) removes steady hiss, hum or room tone: choose Light, Medium or Strong and it does the rest.</li>
+<li><b>Several parts:</b> hold Ctrl and drag to add another part to the selection. Edit &gt; Select &gt; Select Silences selects every pause at once; {editDelete} then removes them all (one {editUndo} brings them back), and effects apply to each part.</li>
 <li><b>Pauses:</b> {editSelectNextSilence} selects the next pause after the cursor; press {editDelete} to remove it, then {editSelectNextSilence} again for the next one. Edit &gt; Markers &gt; Add Markers at Silences marks every long pause (for example between press conference questions).</li>
 <li><b>Even Out Volume</b> (Effects) is for long talk recordings where some voices are much quieter: it levels the whole thing and sets the loudness.</li>
 <li><b>Volume envelope</b> ({viewEnvelope}): click the orange line to add a point and drag points to duck the level, for example under a voice.</li>

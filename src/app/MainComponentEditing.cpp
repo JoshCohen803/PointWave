@@ -82,7 +82,8 @@ void MainComponent::setDocumentData (AudioDocument& doc, std::shared_ptr<const A
 
 void MainComponent::applyEdit (AudioDocument& document, const juce::String& name, juce::int64 start, juce::int64 removeLength,
                                const juce::AudioBuffer<float>& insert, juce::int64 cursorAfter,
-                               juce::int64 selStartAfter, juce::int64 selEndAfter, bool isProcessing)
+                               juce::int64 selStartAfter, juce::int64 selEndAfter, bool isProcessing,
+                               const MarkerList* markersAfter, const Envelope* envelopeAfter)
 {
     auto* doc = &document;
     if (! doc->isReady())
@@ -103,10 +104,16 @@ void MainComponent::applyEdit (AudioDocument& document, const juce::String& name
         step.selEndAfter = selEndAfter;
         step.envelopeBefore = doc->envelope;
         step.envelopeAfter = doc->envelope;
-        step.envelopeAfter.replaceRange (start, removeLength, insert.getNumSamples());
+        if (envelopeAfter != nullptr)
+            step.envelopeAfter = *envelopeAfter;
+        else
+            step.envelopeAfter.replaceRange (start, removeLength, insert.getNumSamples());
         step.markersBefore = doc->markers;
         step.markersAfter = doc->markers;
-        step.markersAfter.replaceRange (start, removeLength, insert.getNumSamples());
+        if (markersAfter != nullptr)
+            step.markersAfter = *markersAfter;
+        else
+            step.markersAfter.replaceRange (start, removeLength, insert.getNumSamples());
 
         auto newData = edit::replaceRange (*doc->data, start, removeLength, insert);
         doc->envelope = step.envelopeAfter;
@@ -115,6 +122,7 @@ void MainComponent::applyEdit (AudioDocument& document, const juce::String& name
         doc->history.push (std::move (step));
         doc->processed = doc->processed || isProcessing;
         doc->cursor = cursorAfter;
+        doc->extraSel.clear();
         doc->selStart = selStartAfter;
         doc->selEnd = selEndAfter;
         setDocumentData (*doc, std::move (newData));
@@ -141,6 +149,7 @@ void MainComponent::undo()
         doc->markers = step.markersBefore;
         markersChanged (*doc);
         doc->cursor = step.cursorBefore;
+        doc->extraSel.clear();
         doc->selStart = step.selStartBefore;
         doc->selEnd = step.selEndBefore;
         if (step.envelopeOnly)
@@ -175,6 +184,7 @@ void MainComponent::redo()
         doc->markers = step.markersAfter;
         markersChanged (*doc);
         doc->cursor = step.cursorAfter;
+        doc->extraSel.clear();
         doc->selStart = step.selStartAfter;
         doc->selEnd = step.selEndAfter;
         if (step.envelopeOnly)
@@ -234,6 +244,47 @@ void MainComponent::deleteSelection()
     auto* doc = activeDoc();
     if (doc == nullptr || ! doc->isReady() || ! doc->hasSelection())
         return;
+
+    if (doc->hasMultipleSelections())
+    {
+        // Several parts (e.g. every silence): one undo step that replaces the span from the first part
+        // to the last with the audio between the parts. Markers and envelope points between the
+        // parts stay where they belong.
+        const auto parts = doc->selections();
+        const auto spanStart = parts.front().start, spanEnd = parts.back().end;
+        try
+        {
+            juce::int64 kept = 0;
+            for (size_t i = 0; i + 1 < parts.size(); ++i)
+                kept += parts[i + 1].start - parts[i].end;
+
+            const auto& source = doc->data->buffer;
+            juce::AudioBuffer<float> keep (source.getNumChannels(), (int) kept);
+            int at = 0;
+            for (size_t i = 0; i + 1 < parts.size(); ++i)
+            {
+                const auto gap = (int) (parts[i + 1].start - parts[i].end);
+                for (int ch = 0; ch < source.getNumChannels(); ++ch)
+                    keep.copyFrom (ch, at, source, ch, (int) parts[i].end, gap);
+                at += gap;
+            }
+
+            auto markers = doc->markers;
+            auto envelope = doc->envelope;
+            for (auto it = parts.rbegin(); it != parts.rend(); ++it)
+            {
+                markers.replaceRange (it->start, it->end - it->start, 0);
+                envelope.replaceRange (it->start, it->end - it->start, 0);
+            }
+            applyEdit (*doc, "Delete " + juce::String ((int) parts.size()) + " Parts", spanStart, spanEnd - spanStart, keep,
+                       spanStart, 0, 0, false, &markers, &envelope);
+        }
+        catch (const std::bad_alloc&)
+        {
+            showEditError ("There isn't enough memory to delete the selection.");
+        }
+        return;
+    }
 
     const auto start = doc->selStart;
     applyEdit (*doc, "Delete", start, doc->selEnd - start, juce::AudioBuffer<float> (doc->data->numChannels, 0), start, 0, 0, false);
@@ -476,9 +527,11 @@ void MainComponent::runEffect (int effectIndex, const ParamValues& values)
     if (engine.isPlaying())
         stopPlayback();
 
-    // Like ocenaudio: the selection, or the whole file without one.
-    const auto start = doc->hasSelection() ? doc->selStart : 0;
-    const auto length = doc->hasSelection() ? doc->selEnd - doc->selStart : doc->getNumSamples();
+    // Like ocenaudio: the selection (every selected part), or the whole file without one.
+    const auto parts = doc->hasMultipleSelections() ? doc->selections() : std::vector<AudioDocument::Range> {};
+    const auto start = ! parts.empty() ? parts.front().start : doc->hasSelection() ? doc->selStart : 0;
+    const auto length = ! parts.empty() ? parts.back().end - start
+                                        : doc->hasSelection() ? doc->selEnd - doc->selStart : doc->getNumSamples();
     if (length <= 0)
         return;
 
@@ -493,7 +546,7 @@ void MainComponent::runEffect (int effectIndex, const ParamValues& values)
     auto* shutdown = &shuttingDown;
     const auto* effect = &fx;
 
-    loader.addJob ([doc, data, start, length, values, effect, safeThis, shutdown]
+    loader.addJob ([doc, data, start, length, parts, values, effect, safeThis, shutdown]
     {
         juce::String error;
         juce::AudioBuffer<float> audio;
@@ -502,11 +555,33 @@ void MainComponent::runEffect (int effectIndex, const ParamValues& values)
         try
         {
             audio = edit::copyRange (*data, start, length);
-            ok = effect->process (audio, data->sampleRate, values, [doc, shutdown] (float p)
+            if (parts.empty())
             {
-                doc->processProgress = p;
-                return ! doc->cancelProcessing.load() && ! shutdown->load();
-            }, error);
+                ok = effect->process (audio, data->sampleRate, values, [doc, shutdown] (float p)
+                {
+                    doc->processProgress = p;
+                    return ! doc->cancelProcessing.load() && ! shutdown->load();
+                }, error);
+            }
+            else
+            {
+                // Each part on its own; the audio between them is left as it is.
+                ok = true;
+                for (size_t i = 0; i < parts.size() && ok; ++i)
+                {
+                    const auto partLength = parts[i].end - parts[i].start;
+                    auto part = edit::copyRange (*data, parts[i].start, partLength);
+                    ok = effect->process (part, data->sampleRate, values, [doc, shutdown, i, count = parts.size()] (float p)
+                    {
+                        doc->processProgress = ((float) i + p) / (float) count;
+                        return ! doc->cancelProcessing.load() && ! shutdown->load();
+                    }, error);
+                    const auto offset = (int) (parts[i].start - start);
+                    const auto copyLength = juce::jmin (part.getNumSamples(), audio.getNumSamples() - offset);
+                    for (int ch = 0; ch < audio.getNumChannels() && ok; ++ch)
+                        audio.copyFrom (ch, offset, part, ch, 0, copyLength);
+                }
+            }
         }
         catch (const std::bad_alloc&)
         {
@@ -516,7 +591,7 @@ void MainComponent::runEffect (int effectIndex, const ParamValues& values)
         if (shutdown->load())
             return;
 
-        juce::MessageManager::callAsync ([doc, data, start, length, effect, safeThis, ok, error,
+        juce::MessageManager::callAsync ([doc, data, start, length, parts, effect, safeThis, ok, error,
                                           audio = std::move (audio)]
         {
             doc->processing.clear();
@@ -525,8 +600,21 @@ void MainComponent::runEffect (int effectIndex, const ParamValues& values)
                 return;
 
             if (ok && doc->data == data)
-                self->applyEdit (*doc, effect->getName(), start, length, audio,
-                                 doc->cursor, doc->selStart, doc->selEnd, true);
+            {
+                if (parts.empty())
+                    self->applyEdit (*doc, effect->getName(), start, length, audio,
+                                     doc->cursor, doc->selStart, doc->selEnd, true);
+                else
+                {
+                    // Same length, so markers and the envelope don't move; the parts stay selected.
+                    const auto markers = doc->markers;
+                    const auto envelope = doc->envelope;
+                    self->applyEdit (*doc, effect->getName(), start, length, audio,
+                                     doc->cursor, doc->selStart, doc->selEnd, true, &markers, &envelope);
+                    doc->setSelections (parts);
+                    self->waveform.repaint();
+                }
+            }
             else if (error.isNotEmpty())
                 self->showEditError (error);
 

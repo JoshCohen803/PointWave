@@ -289,6 +289,7 @@ void MainComponent::selectNextSilence()
         return;
     }
 
+    doc->extraSel.clear();
     doc->selStart = next->start;
     doc->selEnd = next->end;
     doc->cursor = next->start;
@@ -351,5 +352,60 @@ void MainComponent::addMarkersAtSilences()
         if (! self->markerPanelShown && ! self->markerPanelClosedByUser)
             self->showMarkerPanel (true);
     }), true);
+}
+} // namespace pointwave
+
+namespace pointwave
+{
+// Edit > Select > Silences: every pause of half a second or more, all selected at once (like
+// ocenaudio), so Delete removes them all in one go.
+void MainComponent::selectSilences()
+{
+    auto* doc = activeDoc();
+    if (multitrack || doc == nullptr || ! doc->isReady())
+        return;
+
+    std::vector<AudioDocument::Range> parts;
+    for (const auto& s : silencesOf (*doc, 0.5))
+        parts.push_back ({ s.start, s.end });
+    if (parts.empty())
+    {
+        showEditError ("No pauses of half a second or more were found in this file.");
+        return;
+    }
+    doc->setSelections (parts);
+    doc->cursor = parts.front().start;
+    waveform.repaint();
+    updateLoopRegion();
+    updateLcd();
+    updateStatus();
+}
+
+// Edit > Select > Invert Selection: selects everything that isn't selected (and the other way
+// round), e.g. Silences then Invert selects all the talking.
+void MainComponent::invertSelection()
+{
+    auto* doc = activeDoc();
+    if (multitrack || doc == nullptr || ! doc->isReady())
+        return;
+
+    std::vector<AudioDocument::Range> inverted;
+    juce::int64 from = 0;
+    for (const auto& part : doc->selections())
+    {
+        if (part.start > from)
+            inverted.push_back ({ from, part.start });
+        from = part.end;
+    }
+    if (from < doc->getNumSamples())
+        inverted.push_back ({ from, doc->getNumSamples() });
+
+    doc->setSelections (inverted);
+    if (! inverted.empty())
+        doc->cursor = inverted.front().start;
+    waveform.repaint();
+    updateLoopRegion();
+    updateLcd();
+    updateStatus();
 }
 } // namespace pointwave

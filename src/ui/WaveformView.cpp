@@ -352,9 +352,9 @@ void WaveformView::paintSpectrogramLane (juce::Graphics& g, int channel, juce::R
                      juce::RectanglePlacement::stretchToFit);
     }
 
-    if (doc->hasSelection())
+    for (const auto& part : doc->selections())
     {
-        const auto x1 = xForSample ((double) doc->selStart), x2 = xForSample ((double) doc->selEnd);
+        const auto x1 = xForSample ((double) part.start), x2 = xForSample ((double) part.end);
         g.setColour (juce::Colours::white.withAlpha (0.18f));
         g.fillRect (juce::Rectangle<float> (x1, (float) lane.getY(), juce::jmax (1.0f, x2 - x1), (float) lane.getHeight()));
         g.setColour (juce::Colours::white.withAlpha (0.6f));
@@ -531,14 +531,22 @@ void WaveformView::paintLane (juce::Graphics& g, int channel, juce::Rectangle<in
     g.setColour (theme::waveBg);
     g.fillRect (lane);
 
-    float selX1 = 0.0f, selX2 = 0.0f;
-    if (hasSel)
+    // Every selected part (Ctrl+drag adds parts), as pixel ranges left to right.
+    std::vector<std::pair<float, float>> selXs;
+    for (const auto& part : doc->selections())
     {
-        selX1 = xForSample ((double) doc->selStart);
-        selX2 = xForSample ((double) doc->selEnd);
+        const auto x1 = xForSample ((double) part.start), x2 = xForSample ((double) part.end);
+        selXs.emplace_back (x1, x2);
         g.setColour (theme::waveBgSel);
-        g.fillRect (juce::Rectangle<float> (selX1, (float) lane.getY(), juce::jmax (1.0f, selX2 - selX1), (float) lane.getHeight()));
+        g.fillRect (juce::Rectangle<float> (x1, (float) lane.getY(), juce::jmax (1.0f, x2 - x1), (float) lane.getHeight()));
     }
+    size_t selIndex = 0;
+    auto inSelection = [&selXs, &selIndex] (float x)
+    {
+        while (selIndex < selXs.size() && x >= selXs[selIndex].second)
+            ++selIndex;
+        return selIndex < selXs.size() && x >= selXs[selIndex].first;
+    };
 
     const auto cy = (float) lane.getCentreY();
     const auto half = (float) lane.getHeight() * 0.5f - 6.0f;
@@ -578,7 +586,7 @@ void WaveformView::paintLane (juce::Graphics& g, int channel, juce::Rectangle<in
                 mm.hi *= gain;
             }
 
-            const bool inSel = hasSel && (float) x >= selX1 && (float) x < selX2;
+            const bool inSel = hasSel && inSelection ((float) x);
             const auto y1 = cy - mm.hi * half, y2 = cy - mm.lo * half;
             (inSel ? selected : normal).addRectangle ((float) x, y1, 1.6f, juce::jmax (1.0f, y2 - y1));
         }
@@ -615,11 +623,11 @@ void WaveformView::paintLane (juce::Graphics& g, int channel, juce::Rectangle<in
         }
     }
 
-    if (hasSel)
+    g.setColour (theme::accent.withAlpha (0.9f));
+    for (const auto& [x1, x2] : selXs)
     {
-        g.setColour (theme::accent.withAlpha (0.9f));
-        g.fillRect (selX1 - 0.5f, (float) lane.getY(), 1.0f, (float) lane.getHeight());
-        g.fillRect (selX2 - 0.5f, (float) lane.getY(), 1.0f, (float) lane.getHeight());
+        g.fillRect (x1 - 0.5f, (float) lane.getY(), 1.0f, (float) lane.getHeight());
+        g.fillRect (x2 - 0.5f, (float) lane.getY(), 1.0f, (float) lane.getHeight());
     }
 
     paintEnvelope (g, lane);
@@ -1121,6 +1129,7 @@ void WaveformView::mouseDown (const juce::MouseEvent& e)
 
     dragMode = DragMode::select;
     dragMoved = false;
+    addingPart = e.mods.isCtrlDown() && ! e.mods.isShiftDown();
     const auto s = sampleForX ((float) p.x);
 
     if (e.mods.isShiftDown())
@@ -1173,6 +1182,14 @@ void WaveformView::mouseDrag (const juce::MouseEvent& e)
 
     if (! dragMoved && std::abs (e.getDistanceFromDragStartX()) < 3)
         return;
+    if (! dragMoved)
+    {
+        // Ctrl+drag keeps what was selected and adds this part; a plain drag starts afresh.
+        if (addingPart && doc->hasSelection())
+            doc->extraSel.push_back ({ doc->selStart, doc->selEnd });
+        else if (! addingPart)
+            doc->extraSel.clear();
+    }
     dragMoved = true;
 
     // Scroll when dragging past either edge.

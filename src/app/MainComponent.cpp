@@ -700,6 +700,7 @@ void MainComponent::selectAll()
     if (doc == nullptr || ! doc->isReady())
         return;
 
+    doc->extraSel.clear();
     doc->selStart = 0;
     doc->selEnd = doc->getNumSamples();
     doc->cursor = 0;
@@ -899,7 +900,18 @@ void MainComponent::updateStatus()
         sections.add ("Length " + formatTimeShort (data.getLengthSeconds(), 3));
 
         if (doc->hasSelection())
-            sections.add ("Selection " + formatTimeShort ((double) (doc->selEnd - doc->selStart) / data.sampleRate, 3));
+        {
+            if (doc->hasMultipleSelections())
+            {
+                juce::int64 total = 0;
+                const auto parts = doc->selections();
+                for (const auto& part : parts)
+                    total += part.end - part.start;
+                sections.add ("Selection " + formatTimeShort ((double) total / data.sampleRate, 3) + " in " + juce::String ((int) parts.size()) + " parts");
+            }
+            else
+                sections.add ("Selection " + formatTimeShort ((double) (doc->selEnd - doc->selStart) / data.sampleRate, 3));
+        }
 
         if (doc->loudness.has_value())
         {
@@ -1220,7 +1232,14 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             menu.addSeparator();
             menu.addCommandItem (&commands, CommandIDs::editSelectAll);
             menu.addCommandItem (&commands, CommandIDs::editSelectNone);
-            menu.addCommandItem (&commands, CommandIDs::editSelectNextSilence);
+            {
+                juce::PopupMenu selectMenu;
+                selectMenu.addCommandItem (&commands, CommandIDs::editSelectSilences);
+                selectMenu.addCommandItem (&commands, CommandIDs::editSelectNextSilence);
+                selectMenu.addSeparator();
+                selectMenu.addCommandItem (&commands, CommandIDs::editInvertSelection);
+                menu.addSubMenu ("Select", selectMenu, ! multitrack);
+            }
             menu.addSeparator();
             menu.addCommandItem (&commands, CommandIDs::editSettings);
             menu.addCommandItem (&commands, CommandIDs::helpKeyboardShortcuts);
@@ -1343,7 +1362,8 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
     c.add (CommandIDs::helpUserGuide);
     c.addArray ({ CommandIDs::markerAdd, CommandIDs::markerNext, CommandIDs::markerPrevious, CommandIDs::markerRename,
                   CommandIDs::markerDelete, CommandIDs::markerDeleteAll, CommandIDs::viewMarkers,
-                  CommandIDs::markerAddAtSilences, CommandIDs::editSelectNextSilence });
+                  CommandIDs::markerAddAtSilences, CommandIDs::editSelectNextSilence,
+                  CommandIDs::editSelectSilences, CommandIDs::editInvertSelection });
     for (int i = 0; i < maxMarkerGoto; ++i)
         c.add (markerGotoBase + i);
     const auto presets = loadRenderPresets (*appProperties.getUserSettings());
@@ -1848,6 +1868,15 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setInfo ("Add Markers at Silences...", "Put a marker in every pause (e.g. between the questions of a press conference)", "Markers", 0);
             info.setActive (ready && ! multitrack);
             break;
+        case CommandIDs::editSelectSilences:
+            info.setInfo ("Select Silences", "Select every pause at once (then Delete removes them all)", "Edit", 0);
+            info.setActive (ready && ! multitrack);
+            break;
+        case CommandIDs::editInvertSelection:
+            info.setInfo ("Invert Selection", "Select everything that isn't selected", "Edit", 0);
+            info.addDefaultKeypress ('i', ctrl | juce::ModifierKeys::shiftModifier);
+            info.setActive (ready && ! multitrack);
+            break;
         case CommandIDs::editSelectNextSilence:
             info.setInfo ("Select Next Silence", "Select the next pause after the cursor (press Delete to remove it)", "Edit", 0);
             info.addDefaultKeypress ('s', juce::ModifierKeys::altModifier);
@@ -2059,6 +2088,8 @@ bool MainComponent::perform (const InvocationInfo& invocation)
         case CommandIDs::markerDeleteAll:       deleteAllMarkers(); return true;
         case CommandIDs::markerAddAtSilences:   addMarkersAtSilences(); return true;
         case CommandIDs::editSelectNextSilence: selectNextSilence(); return true;
+        case CommandIDs::editSelectSilences:    selectSilences(); return true;
+        case CommandIDs::editInvertSelection:   invertSelection(); return true;
         case CommandIDs::viewMarkers:           markerPanelClosedByUser = markerPanelShown; showMarkerPanel (! markerPanelShown); return true;
         case CommandIDs::helpReportProblem:     showReportProblem(); return true;
         case CommandIDs::helpUserGuide:         writeUserGuide (commands, POINTWAVE_VERSION).startAsProcess(); return true;

@@ -104,6 +104,7 @@ private:
     DragMode dragMode = DragMode::none;
     juce::int64 dragAnchor = 0;
     bool dragMoved = false;
+    bool addingPart = false;   // Ctrl+drag: add a part to the selection
 
     bool envelopeMode = false;
     int envDragIndex = -1, envHoverIndex = -1, envDragLane = 0;

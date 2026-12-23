@@ -99,6 +99,8 @@ enum CommandIDs : int
     markerDeleteAll,
     markerAddAtSilences,
     editSelectNextSilence,
+    editSelectSilences,
+    editInvertSelection,
     viewMarkers,
     // Crash reports (6.14)
     helpReportProblem,

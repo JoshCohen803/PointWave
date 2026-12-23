@@ -116,7 +116,8 @@ private:
     void setDocumentData (AudioDocument& doc, std::shared_ptr<const AudioData> newData);
     void applyEdit (AudioDocument& doc, const juce::String& name, juce::int64 start, juce::int64 removeLength,
                     const juce::AudioBuffer<float>& insert, juce::int64 cursorAfter,
-                    juce::int64 selStartAfter, juce::int64 selEndAfter, bool isProcessing);
+                    juce::int64 selStartAfter, juce::int64 selEndAfter, bool isProcessing,
+                    const MarkerList* markersAfter = nullptr, const Envelope* envelopeAfter = nullptr);
     // Volume envelope (MainComponentEditing.cpp).
     static std::shared_ptr<const Envelope> envelopeOf (const AudioDocument* d)
     {
@@ -138,6 +139,8 @@ private:
     void markersChanged();
     void addMarker();
     void selectNextSilence();
+    void selectSilences();
+    void invertSelection();
     void addMarkersAtSilences();
     const std::vector<SilenceRange>& silencesOf (const AudioDocument& doc, double minSeconds);
     std::vector<SilenceRange> silenceCache;

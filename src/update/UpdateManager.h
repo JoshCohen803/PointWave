@@ -33,7 +33,6 @@ public:
         juce::String installerUrl;
         juce::String checksumUrl;
         juce::String installerName;
-        bool prerelease = false;   // marked "pre-release" on GitHub: offered only on the beta channel
     };
 
     UpdateManager (juce::String currentVersion, juce::String githubRepo);
@@ -46,12 +45,7 @@ public:
     void checkNow();
     void startDownload();
 
-    // Update channel. Stable (the default) ignores releases marked "pre-release" on GitHub; beta
-    // includes them. Takes effect at the next check.
-    void setBetaChannel (bool beta) noexcept      { betaChannel = beta; }
-    bool isBetaChannel() const noexcept           { return betaChannel; }
-
-    // Releases older than this one (newest first, on this channel, with their installers), from
+    // Releases older than this one (newest first, with their installers), from
     // the last check. For going back to an earlier version when a new one causes trouble.
     const std::vector<Release>& getEarlierReleases() const noexcept { return earlier; }
 
@@ -80,7 +74,6 @@ private:
 
     juce::String currentVersion, repo;
     bool autoCheck = false;
-    bool betaChannel = false;
     std::vector<Release> earlier;
     State state = State::idle;
     Release release;

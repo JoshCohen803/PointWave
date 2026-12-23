@@ -62,7 +62,7 @@ void UpdateManager::checkNow()
     error.clear();
     setState (State::checking);
 
-    pool.addJob ([this, aliveFlag = alive, repoName = repo, current = currentVersion, beta = betaChannel]
+    pool.addJob ([this, aliveFlag = alive, repoName = repo, current = currentVersion]
     {
         Release found;
         std::vector<Release> older;
@@ -86,7 +86,7 @@ void UpdateManager::checkNow()
         }
         else
         {
-            // Every published release on this channel that has its installer and checksum.
+            // Every published release (not drafts or pre-releases) that has its installer and checksum.
             std::vector<std::pair<Version, Release>> releases;
             bool newerWithoutInstaller = false;
             juce::String newerVersion;
@@ -97,8 +97,7 @@ void UpdateManager::checkNow()
             {
                 for (const auto& json : *list)
                 {
-                    const bool prerelease = (bool) json["prerelease"];
-                    if ((bool) json["draft"] || (prerelease && ! beta))
+                    if ((bool) json["draft"] || (bool) json["prerelease"])
                         continue;
                     const auto version = Version::parse (json["tag_name"].toString());
                     if (! version.valid)
@@ -107,7 +106,6 @@ void UpdateManager::checkNow()
                     Release r;
                     r.version = version.toString();
                     r.pageUrl = json["html_url"].toString();
-                    r.prerelease = prerelease;
                     if (auto* assets = json["assets"].getArray())
                         for (const auto& asset : *assets)
                         {

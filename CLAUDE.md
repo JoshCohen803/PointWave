@@ -1,6 +1,6 @@
 # PointWave
 
-A native Windows audio editor for radio production, modeled on **ocenaudio**. Built by Josh for his own use first (radio spots, imaging, show edits, on-air playback), possibly shared with station staff later.
+A native Windows audio editor for radio production, modeled on **ocenaudio**. Built by Josh for his own use (radio spots, imaging, show edits, on-air playback). Internal and just for Josh (2026-12-22): no staff rollout, no beta channel, no code signing.
 
 ## Stack
 - C++20, **JUCE** (fetched via CMake `FetchContent`), CMake build, Visual Studio 2022 (MSVC).

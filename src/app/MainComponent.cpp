@@ -150,7 +150,7 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
         resized();
     };
     updates.addChangeListener (this);
-    updates.setBetaChannel (appProperties.getUserSettings()->getValue ("updateChannel") == "beta");
+    addDefaultRenderPresets (*appProperties.getUserSettings());
     updates.setAutoCheck (appProperties.getUserSettings()->getBoolValue ("autoCheckUpdates", true));
 
     setApplicationCommandManagerToWatch (&commands);
@@ -1877,6 +1877,10 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
                     info.setInfo ("Render Preset: " + presets[(size_t) p].name,
                                   "Open Render with the " + presets[(size_t) p].name + " preset (" + presets[(size_t) p].settings.describe() + "); Enter renders",
                                   "Render Presets", 0);
+                if (p < (int) presets.size() && presets[(size_t) p].name.equalsIgnoreCase ("Guests"))
+                    info.addDefaultKeypress (juce::KeyPress::F3Key, 0);   // as in Josh's Reaper setup
+                if (p < (int) presets.size() && presets[(size_t) p].name.equalsIgnoreCase ("FullShow"))
+                    info.addDefaultKeypress (juce::KeyPress::F4Key, 0);
                 info.setActive (! rendering && (multitrack ? session.hasClips() : (activeDoc() != nullptr && activeDoc()->isReady())));
                 break;
             }

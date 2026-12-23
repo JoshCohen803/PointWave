@@ -1,7 +1,8 @@
 # PointWave: road to production
 
-Goal: PointWave installed on the station's production computers, used daily by Josh and staff
-for spots, imaging and show edits, without anyone needing to call Josh.
+Goal: PointWave as Josh's everyday editor on his own production PC(s) for spots, imaging and show
+edits. **Internal and just for Josh** (22 Dec 2026): it won't be given to other staff or stations, so
+there is no staff rollout, no beta channel and no code signing (Josh installs it himself).
 
 Target: **PointWave 7.0, the first production release, on Tuesday 9 March 2027.**
 
@@ -12,20 +13,20 @@ stretching, envelopes and rendering.
 
 ## What "production-ready" means here
 
-A release is ready for station PCs when all of these are true:
+A release is ready when all of these are true:
 
-1. **It installs cleanly** on a fresh Windows 10 and Windows 11 PC, with no SmartScreen
-   "unknown publisher" block, and without needing Josh there.
+1. **It installs cleanly** on Josh's PCs (SmartScreen's "unknown publisher" warning is fine: Josh
+   installs it himself).
 2. **It doesn't lose work.** A crash or power cut costs at most a minute of edits; there is
    autosave and recovery on the next launch.
 3. **It handles real show files.** A 4-hour stereo show opens, edits, plays and renders on an
    8 GB PC without running out of memory.
 4. **Playback never glitches**, including when the audio device changes or disappears
    (USB interface unplugged, Bluetooth, sample-rate change).
-5. **Updates can't break the station.** Staff get only tested releases; Josh can test new
-   versions first.
-6. **Staff can learn it alone**: a short guide and a shortcut card.
-7. **Two weeks of real use by 2-3 staff** with no data loss and no open "can't work" bugs.
+5. **Updates can't break his work.** If a new version causes trouble, Josh can go back to an
+   earlier one (Settings > Updates, done in 6.20).
+6. **A reference to hand**: a short guide and a shortcut card (done in 6.16 and 6.19).
+7. **Two weeks of Josh's real use** with no data loss and no open "can't work" bugs.
 
 ## Phases and schedule
 
@@ -73,44 +74,41 @@ Release: **6.9**.
 
 | Item | Notes |
 |---|---|
-| Code signing | Sign the app and installer so Windows shows "PointWave" as a known publisher instead of a SmartScreen warning. Cheapest route for one person: Azure Trusted Signing (about $10/month), wired into the release workflow. **Needs Josh: an Azure account and identity check, about a week to approve.** Start this in January. |
-| Stable and beta update channels | **App side done in 6.20 (22 Dec):** Settings > Updates > Channel (Stable / Beta); Stable ignores releases marked pre-release on GitHub. Releases are still all published as stable, so nothing changes until Josh decides how betas get marked. Station PCs follow "stable"; Josh's PC follows "beta" (GitHub pre-releases). A release goes to stable only after Josh has used it. Settings > Updates gets the choice. |
+| Code signing | **Not needed (Josh, 22 Dec): he installs it himself.** Was: Sign the app and installer so Windows shows "PointWave" as a known publisher instead of a SmartScreen warning. Cheapest route for one person: Azure Trusted Signing (about $10/month), wired into the release workflow. **Needs Josh: an Azure account and identity check, about a week to approve.** Start this in January. |
+| Stable and beta update channels | **Dropped (Josh, 22 Dec: "really just for me"); the 6.20 channel setting was removed in 6.24.** Was: Station PCs follow "stable"; Josh's PC follows "beta" (GitHub pre-releases). A release goes to stable only after Josh has used it. Settings > Updates gets the choice. |
 | Release safety | **Partly done (22 Dec):** the tag check was already there; releases now run every test suite before publishing. **Rollback done in 6.20:** Settings > Updates > Go back to an earlier version lists the last 10 releases and reinstalls the chosen one (download, checksum, silent install). Planned: CI refuses a tag that doesn't match the version in CMakeLists.txt (what went wrong with 6.1.0), runs every test suite before publishing, and keeps the previous installer for rollback. |
 | Installer | **Started in 6.22 (22 Dec):** .pwsession opens in PointWave on double-click and PointWave is under "Open with" for WAV/MP3/FLAC (per-user registry, no admin); the installer refreshes the icon cache. Silent install (`/VERYSILENT`) already works (the updater uses it). Still to do: test an all-users install, clean uninstall check. Planned: Option to install for all users (per-machine, for IT); file associations for .pwsession and "Open with PointWave" for WAV/MP3/FLAC; silent install switch for IT (`/VERYSILENT`); clean uninstall. |
 | Clean-machine testing | Fresh Windows 10 22H2 and Windows 11 VMs (or spare PCs): install, open, edit, record, render, update, uninstall. Checklist in docs/TESTING.md. |
 | Help | **User guide done in 6.19 (22 Dec):** Help > User Guide opens a 2-page guide for staff (open and play, edit, markers, record, render, multitrack, if something goes wrong) with the keys as set on that PC. Planned: a 2-3 page guide (Help > User Guide). **Shortcut card done in 6.16 (22 Dec):** Help > Print Shortcut Card (and Print Card in the shortcuts window) opens a one-page card of the current keys, grouped by menu. |
 
-Release: **7.0 beta 1** (beta channel only).
+Release: **7.0 beta 1**.
 
-### Phase 5: station beta (15 Feb - 7 Mar)
+### Phase 5: Josh's trial (15 Feb - 7 Mar)
 
-- Install on 2-3 production PCs for staff who volunteer, on the beta channel.
+- Josh uses it for all his daily work.
 - Feature freeze: only bug fixes.
-- A simple way to report problems: Help > Report a Problem, plus a shared list Josh reviews weekly.
-- Weekly beta releases with fixes.
-- Exit criteria: two weeks with no data loss, no crash without recovery, and no open bug that stops someone working.
+- Exit criteria: two weeks with no data loss, no crash without recovery, and no open bug that stops Josh working.
 
-### Phase 6: production release (9 Mar 2027)
+### Phase 6: 7.0 (9 Mar 2027)
 
-- **PointWave 7.0** published to the stable channel.
-- Installed on all production PCs (by IT with the silent installer, or by hand).
-- Afterwards: monthly stable releases; beta channel for anything new.
+- **PointWave 7.0** released through the updater as usual.
+- Afterwards: releases whenever something is ready.
 
 ## After 7.0
 
-In rough order, depending on what staff ask for: cart player (if not done earlier), batch
-processing (loudness-normalise a folder of spots), MP3 tag editing, CD/ISRC metadata,
-noise reduction, macOS build.
+In rough order, depending on what Josh asks for: cart player (if wanted), batch processing
+(loudness-normalise a folder of spots), MP3 tag editing, CD/ISRC metadata, macOS build. (Noise
+reduction was done in 6.23.)
 
 ## Decisions Josh needs to make
 
 | Decision | By | Why it matters |
 |---|---|---|
-| Buy code signing (Azure Trusted Signing, about $10/month) | Mid January | Without it, every station PC shows a SmartScreen warning and IT may block the install. Approval takes about a week. |
-| How many PCs, which Windows versions, and do users have admin rights? | End of January | Decides per-user vs per-machine install and whether IT does the rollout. |
+| ~~Buy code signing~~ | Decided 22 Dec | Not needed: internal, Josh installs it himself. |
+| ~~How many PCs, admin rights~~ | Decided 22 Dec | Just Josh's own PC(s); the per-user installer is enough. |
 | Longest file staff edit (full shows?) | Before Phase 3 | Sets the long-file target (4 h assumed). |
 | Is the cart player needed for rollout? | Mid January | It's about a week of work. It goes in Phase 2 if needed, otherwise after 7.0. |
-| Who are the 2-3 beta users? | Early February | Phase 5 needs them. |
+| ~~Beta users~~ | Decided 22 Dec | None: just Josh. Phase 5 is Josh's own two weeks of use. |
 | Licence for station use | Before rollout | PointWave is AGPLv3 (as JUCE requires for free use). Internal station use is fine; if it is ever given to other stations, they get the source too. A commercial JUCE licence would be needed to change that. |
 
 ## Risks

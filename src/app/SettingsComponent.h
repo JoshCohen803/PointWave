@@ -58,18 +58,6 @@ public:
         checkButton.setButtonText ("Check for updates");
         checkButton.onClick = [this] { updates.checkNow(); };
 
-        channel.addItem ("Stable: tested releases (for station PCs)", 1);
-        channel.addItem ("Beta: every new version as soon as it's out", 2);
-        channel.setSelectedId (updates.isBetaChannel() ? 2 : 1, juce::dontSendNotification);
-        channel.onChange = [this]
-        {
-            const bool beta = channel.getSelectedId() == 2;
-            props.setValue ("updateChannel", beta ? "beta" : "stable");
-            props.saveIfNeeded();
-            updates.setBetaChannel (beta);
-            updates.checkNow();
-        };
-
         rollback.setButtonText ("Go back to an earlier version...");
         rollback.setTooltip ("If a new version causes trouble, reinstall one of the previous versions");
         rollback.onClick = [this] { chooseEarlierVersion(); };
@@ -77,12 +65,9 @@ public:
         notesLink.setButtonText ("What's new");
         notesLink.setFont (theme::uiFont (13.0f), false, juce::Justification::centredLeft);
 
-        for (auto* c : std::initializer_list<juce::Component*> { &autoCheck, &channelLabel, &channel, &checkButton, &rollback, &status, &notesLink })
+        for (auto* c : std::initializer_list<juce::Component*> { &autoCheck, &checkButton, &rollback, &status, &notesLink })
             addAndMakeVisible (c);
 
-        channelLabel.setText ("Channel", juce::dontSendNotification);
-        channelLabel.setFont (theme::uiFont (13.0f));
-        channelLabel.setColour (juce::Label::textColourId, theme::text);
         status.setFont (theme::uiFont (13.0f));
         status.setColour (juce::Label::textColourId, theme::text);
         status.setJustificationType (juce::Justification::topLeft);
@@ -113,12 +98,6 @@ public:
     {
         auto r = getLocalBounds().reduced (16, 12).withTrimmedTop (52);
         autoCheck.setBounds (r.removeFromTop (24));
-        r.removeFromTop (10);
-        {
-            auto row = r.removeFromTop (28);
-            channelLabel.setBounds (row.removeFromLeft (70));
-            channel.setBounds (row.removeFromLeft (360));
-        }
         r.removeFromTop (12);
         {
             auto row = r.removeFromTop (28);
@@ -150,7 +129,7 @@ private:
         juce::PopupMenu menu;
         menu.addSectionHeader ("Reinstall an earlier version");
         for (size_t i = 0; i < earlier.size(); ++i)
-            menu.addItem ((int) i + 1, "PointWave " + earlier[i].version + (earlier[i].prerelease ? "  (beta)" : ""));
+            menu.addItem ((int) i + 1, "PointWave " + earlier[i].version);
 
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&rollback),
                             [safe = juce::Component::SafePointer<UpdateSettingsPage> (this)] (int result)
@@ -209,8 +188,6 @@ private:
     juce::ToggleButton autoCheck;
     juce::TextButton checkButton;
     juce::TextButton rollback;
-    juce::Label channelLabel;
-    juce::ComboBox channel;
     juce::Label status;
     juce::HyperlinkButton notesLink;
 };

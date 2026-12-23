@@ -247,3 +247,109 @@ void MainComponent::setupMarkers()
     markerPanel.setVisible (markerPanelShown);
 }
 } // namespace pointwave
+
+// --- Silences ------------------------------------------------------------------------
+
+namespace pointwave
+{
+// The pauses in the active file (at least 0.5 s), worked out once per version of its audio.
+const std::vector<SilenceRange>& MainComponent::silencesOf (const AudioDocument& doc, double minSeconds)
+{
+    if (silenceCacheData != doc.data.get() || silenceCacheMin != minSeconds)
+    {
+        silenceCache = findSilences (doc.data->buffer, doc.data->sampleRate, minSeconds);
+        silenceCacheData = doc.data.get();
+        silenceCacheMin = minSeconds;
+    }
+    return silenceCache;
+}
+
+// Edit > Select Next Silence: selects the next pause after the cursor (or the current selection),
+// so pressing Delete removes it and pressing this again goes on to the next one.
+void MainComponent::selectNextSilence()
+{
+    auto* doc = activeDoc();
+    if (multitrack || doc == nullptr || ! doc->isReady())
+        return;
+
+    const auto& silences = silencesOf (*doc, 0.5);
+    const auto from = doc->hasSelection() ? doc->selEnd : doc->cursor;
+    const SilenceRange* next = nullptr;
+    for (const auto& s : silences)
+        if (s.start >= from || (! doc->hasSelection() && s.end > from))
+        {
+            next = &s;
+            break;
+        }
+
+    if (next == nullptr)
+    {
+        showEditError (silences.empty() ? "No pauses of half a second or more were found in this file."
+                                        : "No more pauses after the cursor. Press Home to start again from the beginning.");
+        return;
+    }
+
+    doc->selStart = next->start;
+    doc->selEnd = next->end;
+    doc->cursor = next->start;
+    waveform.ensureVisible (next->start);
+    waveform.repaint();
+    updateLoopRegion();
+    updateLcd();
+    updateStatus();
+}
+
+// Edit > Markers > Add Markers at Silences: a marker in the middle of every pause at least as long
+// as the chosen length, e.g. between the questions of a press conference. Render can then split the
+// file into one file per part at the markers.
+void MainComponent::addMarkersAtSilences()
+{
+    auto* doc = activeDoc();
+    if (multitrack || doc == nullptr || ! doc->isReady())
+        return;
+
+    auto* window = new juce::AlertWindow ("Add Markers at Silences",
+                                          "Puts a marker in the middle of every pause at least this long. "
+                                          "Render can then split the file at the markers (one file per question or segment).",
+                                          juce::MessageBoxIconType::NoIcon, this);
+    const juce::StringArray lengths { "0.5 seconds", "1 second", "2 seconds", "3 seconds", "5 seconds" };
+    window->addComboBox ("length", lengths, "Shortest pause");
+    if (auto* box = window->getComboBoxComponent ("length"))
+        box->setSelectedItemIndex (appProperties.getUserSettings()->getIntValue ("silenceMarkerLength", 2));
+    window->addButton ("Add Markers", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+
+    juce::Component::SafePointer<MainComponent> safe (this);
+    window->enterModalState (true, juce::ModalCallbackFunction::create ([safe, window, lengths] (int result)
+    {
+        auto* self = safe.getComponent();
+        auto* d = self != nullptr ? self->activeDoc() : nullptr;
+        if (d == nullptr || result != 1 || ! d->isReady())
+            return;
+
+        const double seconds[] = { 0.5, 1.0, 2.0, 3.0, 5.0 };
+        const int choice = juce::jlimit (0, 4, window->getComboBoxComponent ("length")->getSelectedItemIndex());
+        self->appProperties.getUserSettings()->setValue ("silenceMarkerLength", choice);
+
+        const auto n = d->getNumSamples();
+        std::vector<juce::int64> positions;
+        for (const auto& s : self->silencesOf (*d, seconds[choice]))
+            if (s.start > 0 && s.end < n)   // not the lead-in or the tail
+                positions.push_back ((s.start + s.end) / 2);
+
+        if (positions.empty())
+        {
+            self->showEditError ("No pauses of " + lengths[choice] + " or more were found.");
+            return;
+        }
+
+        self->changeMarkers ("Add Markers at Silences", [positions] (MarkerList& m)
+        {
+            for (auto p : positions)
+                m.add (p, m.nextName());
+        });
+        if (! self->markerPanelShown && ! self->markerPanelClosedByUser)
+            self->showMarkerPanel (true);
+    }), true);
+}
+} // namespace pointwave

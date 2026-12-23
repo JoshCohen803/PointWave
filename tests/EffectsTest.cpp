@@ -1,6 +1,7 @@
 #include "tests/EffectsTest.h"
 #include "effects/Effect.h"
 #include "analysis/Loudness.h"
+#include "effects/NoiseReduction.h"
 #include <iostream>
 #include <tuple>
 
@@ -175,6 +176,38 @@ int runEffectTests()
         const auto noiseAfter = rmsDb (b, (int) (rate * 2.1), (int) (rate * 0.3));
         check (noiseAfter - noiseBefore <= speechGain + 6.0f, "pauses aren't pushed up more than the speech (noise +"
                                                                   + juce::String (noiseAfter - noiseBefore, 1) + " dB)");
+    }
+
+    // Reduce Noise: with no reduction the audio comes back unchanged (the FFT round trip is exact);
+    // with Medium, hiss between tone bursts drops a lot and the tone keeps its level.
+    {
+        const double rate = 44100.0;
+        juce::AudioBuffer<float> b (2, (int) (rate * 10));
+        juce::Random random (7);
+        for (int i = 0; i < b.getNumSamples(); ++i)
+        {
+            const bool toneOn = (i / (int) rate) % 2 == 0;
+            const float tone = toneOn ? 0.25f * (float) std::sin (juce::MathConstants<double>::twoPi * 1000.0 * i / rate) : 0.0f;
+            for (int ch = 0; ch < 2; ++ch)
+                b.setSample (ch, i, tone + 0.006f * (random.nextFloat() * 2.0f - 1.0f));
+        }
+
+        juce::AudioBuffer<float> same (b);
+        juce::String error;
+        reduceNoise (same, rate, 0.0f, nullptr, error);
+        float worst = 0.0f;
+        for (int ch = 0; ch < 2; ++ch)
+            for (int i = 0; i < b.getNumSamples(); ++i)
+                worst = juce::jmax (worst, std::abs (same.getSample (ch, i) - b.getSample (ch, i)));
+        check (worst < 1.0e-4f, "reduce noise with no reduction returns the audio unchanged (worst difference " + juce::String (worst, 6) + ")");
+
+        const auto noiseBefore = rmsDb (b, (int) (rate * 1.3), (int) (rate * 0.4));
+        const auto toneBefore = rmsDb (b, (int) (rate * 2.3), (int) (rate * 0.4));
+        run ("reduceNoise", b, rate, { { "amount", 1.0f } });
+        const auto noiseAfter = rmsDb (b, (int) (rate * 1.3), (int) (rate * 0.4));
+        const auto toneAfter = rmsDb (b, (int) (rate * 2.3), (int) (rate * 0.4));
+        check (noiseBefore - noiseAfter > 9.0f, "reduce noise (medium) lowers hiss in the gaps by over 9 dB (got " + juce::String (noiseBefore - noiseAfter, 1) + " dB)");
+        check (std::abs (toneAfter - toneBefore) < 0.5f, "reduce noise keeps the tone level (changed " + juce::String (toneAfter - toneBefore, 2) + " dB)");
     }
 
     std::cout << (failures == 0 ? "all effect checks passed\n" : "effect checks FAILED\n");

@@ -1,5 +1,6 @@
 #include "effects/Effect.h"
 #include "effects/Dynamics.h"
+#include "effects/NoiseReduction.h"
 #include "analysis/Loudness.h"
 #include <juce_dsp/juce_dsp.h>
 
@@ -199,6 +200,33 @@ public:
             }
         }
         return done (progress);
+    }
+};
+
+// Reduce Noise: removes steady background noise (hiss, hum, air conditioning) without a noise
+// sample to pick. See NoiseReduction.h.
+class ReduceNoiseEffect final : public Effect
+{
+public:
+    juce::String getId() const override   { return "reduceNoise"; }
+    juce::String getName() const override { return "Reduce Noise"; }
+    juce::String getDescription() const override
+    {
+        return "Removes steady background noise such as hiss, hum, air conditioning or room tone. It learns the noise "
+               "from the quietest parts by itself. Start with Medium; Strong can make voices sound thin.";
+    }
+
+    std::vector<EffectParam> getParams() const override
+    {
+        return { choice ("amount", "How much", { "Light (6 dB)", "Medium (12 dB)", "Strong (20 dB)" }, 1) };
+    }
+
+    bool process (juce::AudioBuffer<float>& audio, double sampleRate, const ParamValues& v, const ProgressFn& progress,
+                  juce::String& error) const override
+    {
+        const float amounts[] = { 6.0f, 12.0f, 20.0f };
+        const auto index = juce::jlimit (0, 2, juce::roundToInt (v.count ("amount") != 0 ? v.at ("amount") : 1.0f));
+        return reduceNoise (audio, sampleRate, amounts[index], progress, error);
     }
 };
 
@@ -610,6 +638,7 @@ const std::vector<std::unique_ptr<Effect>>& builtInEffects()
         e.push_back (std::make_unique<CompressorEffect>());
         e.push_back (std::make_unique<LimiterEffect>());
         e.push_back (std::make_unique<NoiseGateEffect>());
+        e.push_back (std::make_unique<ReduceNoiseEffect>());
         e.push_back (nullptr);
         e.push_back (std::make_unique<FilterEffect>());
         e.push_back (nullptr);

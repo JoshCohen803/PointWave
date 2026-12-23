@@ -1,5 +1,6 @@
 // Checks on markers: order, following edits, WAV cue points, and sessions.
 #include "edit/Markers.h"
+#include "edit/Silence.h"
 #include "audio/AudioWriter.h"
 #include "multitrack/SessionFile.h"
 #include "audio/Render.h"
@@ -109,6 +110,29 @@ int runMarkerTests()
         RenderSettings s;
         s.splitAtMarkers = true;
         check (RenderSettings::fromString (s.toString()).splitAtMarkers, "  the split choice is saved with the render settings");
+    }
+
+    // Silences: three 3 s "answers" (tone) separated by 2 s pauses of room noise, in a noisy room.
+    {
+        const double rate = 44100.0;
+        juce::AudioBuffer<float> b (1, (int) (rate * 15));
+        juce::Random random (3);
+        for (int i = 0; i < b.getNumSamples(); ++i)
+        {
+            const double t = i / rate;
+            const bool talking = std::fmod (t, 5.0) < 3.0;
+            b.setSample (0, i, (talking ? 0.3f * (float) std::sin (juce::MathConstants<double>::twoPi * 220.0 * t) : 0.0f)
+                                   + 0.01f * (random.nextFloat() * 2.0f - 1.0f));
+        }
+        const auto found = pointwave::findSilences (b, rate, 1.0);
+        check (found.size() == 3, "finds the 3 pauses (got " + juce::String ((int) found.size()) + ")");
+        if (found.size() >= 2)
+        {
+            const double s = found[0].start / rate, e = found[0].end / rate;
+            check (std::abs (s - 3.15) < 0.05 && std::abs (e - 4.85) < 0.05,
+                   "the first pause is 3.15-4.85 s, keeping 0.15 s next to the speech (got " + juce::String (s, 2) + "-" + juce::String (e, 2) + ")");
+        }
+        check (pointwave::findSilences (b, rate, 2.5).empty(), "no pause is 2.5 s or longer");
     }
 
     std::cout << (failures == 0 ? "all marker checks passed\n" : "SOME MARKER CHECKS FAILED\n");

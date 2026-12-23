@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.24)
 # The ONE version number for PointWave. The app, the installer and the git
 # tag (vX.Y.Z) all come from this. See RELEASING.md.
 # ---------------------------------------------------------------------------
-project(PointWave VERSION 6.22.0 LANGUAGES C CXX)
+project(PointWave VERSION 6.23.0 LANGUAGES C CXX)
 
 # GitHub "owner/repo" the in-app updater checks for new releases.
 set(POINTWAVE_GITHUB_REPO "JoshCohen803/PointWave")
@@ -57,6 +57,7 @@ target_sources(PointWave PRIVATE
     src/edit/Envelope.cpp
     src/effects/Dynamics.cpp
     src/effects/Effects.cpp
+    src/effects/NoiseReduction.cpp
     src/analysis/Loudness.cpp
     src/audio/AudioData.cpp
     src/audio/PlaybackEngine.cpp
@@ -134,7 +135,7 @@ target_sources(PointWaveTests PRIVATE tests/AnalyzeTool.cpp tests/EffectsTest.cp
                                       src/audio/TimeStretcher.cpp src/analysis/Loudness.cpp
                                       src/audio/AudioData.cpp src/multitrack/Session.cpp
                                       src/multitrack/SessionFile.cpp src/audio/AudioWriter.cpp src/edit/EditOps.cpp src/edit/Envelope.cpp
-                                      src/effects/Effects.cpp src/effects/Dynamics.cpp)
+                                      src/effects/Effects.cpp src/effects/Dynamics.cpp src/effects/NoiseReduction.cpp)
 target_include_directories(PointWaveTests PRIVATE src ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(PointWaveTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_MP3AUDIOFORMAT=1)
 target_link_libraries(PointWaveTests PRIVATE juce::juce_audio_formats juce::juce_dsp PUBLIC juce::juce_recommended_config_flags)

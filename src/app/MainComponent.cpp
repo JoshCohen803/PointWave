@@ -1207,6 +1207,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
                 juce::PopupMenu markerMenu;
                 for (auto id : { CommandIDs::markerAdd, CommandIDs::markerRename, CommandIDs::markerDelete, CommandIDs::markerDeleteAll })
                     markerMenu.addCommandItem (&commands, id);
+                markerMenu.addCommandItem (&commands, CommandIDs::markerAddAtSilences);
                 markerMenu.addSeparator();
                 markerMenu.addCommandItem (&commands, CommandIDs::markerPrevious);
                 markerMenu.addCommandItem (&commands, CommandIDs::markerNext);
@@ -1219,6 +1220,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             menu.addSeparator();
             menu.addCommandItem (&commands, CommandIDs::editSelectAll);
             menu.addCommandItem (&commands, CommandIDs::editSelectNone);
+            menu.addCommandItem (&commands, CommandIDs::editSelectNextSilence);
             menu.addSeparator();
             menu.addCommandItem (&commands, CommandIDs::editSettings);
             menu.addCommandItem (&commands, CommandIDs::helpKeyboardShortcuts);
@@ -1340,7 +1342,8 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
     c.add (CommandIDs::helpShortcutCard);
     c.add (CommandIDs::helpUserGuide);
     c.addArray ({ CommandIDs::markerAdd, CommandIDs::markerNext, CommandIDs::markerPrevious, CommandIDs::markerRename,
-                  CommandIDs::markerDelete, CommandIDs::markerDeleteAll, CommandIDs::viewMarkers });
+                  CommandIDs::markerDelete, CommandIDs::markerDeleteAll, CommandIDs::viewMarkers,
+                  CommandIDs::markerAddAtSilences, CommandIDs::editSelectNextSilence });
     for (int i = 0; i < maxMarkerGoto; ++i)
         c.add (markerGotoBase + i);
     const auto presets = loadRenderPresets (*appProperties.getUserSettings());
@@ -1841,6 +1844,15 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setInfo ("Delete All Markers", "Delete every marker in this file (or project)", "Markers", 0);
             info.setActive (activeMarkers() != nullptr && ! activeMarkers()->isEmpty());
             break;
+        case CommandIDs::markerAddAtSilences:
+            info.setInfo ("Add Markers at Silences...", "Put a marker in every pause (e.g. between the questions of a press conference)", "Markers", 0);
+            info.setActive (ready && ! multitrack);
+            break;
+        case CommandIDs::editSelectNextSilence:
+            info.setInfo ("Select Next Silence", "Select the next pause after the cursor (press Delete to remove it)", "Edit", 0);
+            info.addDefaultKeypress ('s', juce::ModifierKeys::altModifier);
+            info.setActive (ready && ! multitrack);
+            break;
         case CommandIDs::viewMarkers:
             info.setInfo ("Markers List", "Show or hide the list of markers under Files", "View", 0);
             info.addDefaultKeypress ('m', ctrl | juce::ModifierKeys::altModifier);
@@ -2041,6 +2053,8 @@ bool MainComponent::perform (const InvocationInfo& invocation)
         case CommandIDs::markerRename:          renameMarker (markerAtCursor()); return true;
         case CommandIDs::markerDelete:          deleteMarker (markerAtCursor()); return true;
         case CommandIDs::markerDeleteAll:       deleteAllMarkers(); return true;
+        case CommandIDs::markerAddAtSilences:   addMarkersAtSilences(); return true;
+        case CommandIDs::editSelectNextSilence: selectNextSilence(); return true;
         case CommandIDs::viewMarkers:           markerPanelClosedByUser = markerPanelShown; showMarkerPanel (! markerPanelShown); return true;
         case CommandIDs::helpReportProblem:     showReportProblem(); return true;
         case CommandIDs::helpUserGuide:         writeUserGuide (commands, POINTWAVE_VERSION).startAsProcess(); return true;

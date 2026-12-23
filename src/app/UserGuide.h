@@ -28,6 +28,7 @@ inline juce::File writeUserGuide (juce::ApplicationCommandManager& commands, con
         { "navNextEdge", CommandIDs::navNextEdge },
         { "markerAdd", CommandIDs::markerAdd }, { "markerNext", CommandIDs::markerNext }, { "markerPrevious", CommandIDs::markerPrevious },
         { "markerRename", CommandIDs::markerRename },
+        { "editSelectNextSilence", CommandIDs::editSelectNextSilence },
     };
 
     auto keyFor = [&commands] (juce::CommandID id) -> juce::String
@@ -55,6 +56,8 @@ inline juce::File writeUserGuide (juce::ApplicationCommandManager& commands, con
 <li>Select a part, then {editDelete} removes it, {editTrim} keeps only the selection, and {editCut} / {editCopy} / {editPaste} work as usual (paste goes in at the cursor).</li>
 <li><b>Undo</b> with {editUndo} and <b>redo</b> with {editRedo}. Every edit and effect can be undone.</li>
 <li><b>Effects</b> menu: fades, gain, normalize, Loudness Normalize, compressor, limiter, EQ and more. They work on the selection, or on the whole file if nothing is selected. Most have <b>Preview</b> so you can hear them first.</li>
+<li><b>Reduce Noise</b> (Effects) removes steady hiss, hum or room tone: choose Light, Medium or Strong and it does the rest.</li>
+<li><b>Pauses:</b> {editSelectNextSilence} selects the next pause after the cursor; press {editDelete} to remove it, then {editSelectNextSilence} again for the next one. Edit &gt; Markers &gt; Add Markers at Silences marks every long pause (for example between press conference questions).</li>
 <li><b>Even Out Volume</b> (Effects) is for long talk recordings where some voices are much quieter: it levels the whole thing and sets the loudness.</li>
 <li><b>Volume envelope</b> ({viewEnvelope}): click the orange line to add a point and drag points to duck the level, for example under a voice.</li>
 <li><b>Save</b> with {fileSave} (WAV or FLAC). For MP3 or for the station's playout system, use <b>Render</b> (section 5).</li>

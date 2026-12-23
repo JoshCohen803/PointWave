@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio/AudioDocument.h"
+#include "edit/Silence.h"
 #include "audio/AudioWriter.h"
 #include "effects/Effect.h"
 #include "plugins/PluginHost.h"
@@ -136,6 +137,12 @@ private:
     void markersChanged (AudioDocument&);
     void markersChanged();
     void addMarker();
+    void selectNextSilence();
+    void addMarkersAtSilences();
+    const std::vector<SilenceRange>& silencesOf (const AudioDocument& doc, double minSeconds);
+    std::vector<SilenceRange> silenceCache;
+    const AudioData* silenceCacheData = nullptr;
+    double silenceCacheMin = 0.0;
     void jumpToMarker (bool forward);
     void goToMarker (int index);
     int markerAtCursor();

@@ -230,7 +230,11 @@ void MainComponent::resized()
     meter.setBounds (side);
     sideSplitter.setBounds (r.removeFromRight (10));
     waveform.setBounds (r);
-    multitrackView.setBounds (r);
+    {
+        auto m = r;
+        projectTabs.setBounds (m.removeFromTop (ProjectTabs::preferredHeight));
+        multitrackView.setBounds (m);
+    }
     recordingPanel.setBounds (r);
 }
 
@@ -1167,6 +1171,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             menu.addCommandItem (&commands, CommandIDs::fileNewSession);
             menu.addCommandItem (&commands, CommandIDs::fileOpenSession);
             addRecentSessionsMenu (menu);
+            menu.addCommandItem (&commands, CommandIDs::fileCloseProject);
             if (! multitrack) // in multitrack, Save and Save As above save the project
             {
                 menu.addCommandItem (&commands, CommandIDs::fileSaveSession);
@@ -1360,6 +1365,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
     c.add (CommandIDs::helpReportProblem);
     c.add (CommandIDs::helpShortcutCard);
     c.add (CommandIDs::helpUserGuide);
+    c.addArray ({ CommandIDs::fileCloseProject, CommandIDs::viewNextProject, CommandIDs::viewPreviousProject });
     c.addArray ({ CommandIDs::markerAdd, CommandIDs::markerNext, CommandIDs::markerPrevious, CommandIDs::markerRename,
                   CommandIDs::markerDelete, CommandIDs::markerDeleteAll, CommandIDs::viewMarkers,
                   CommandIDs::markerAddAtSilences, CommandIDs::editSelectNextSilence,
@@ -1872,6 +1878,21 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setInfo ("Select Silences", "Select every pause at once (then Delete removes them all)", "Edit", 0);
             info.setActive (ready && ! multitrack);
             break;
+        case CommandIDs::fileCloseProject:
+            info.setInfo ("Close Project", "Close the multitrack project in the current tab", "File", 0);
+            info.addDefaultKeypress (juce::KeyPress::F4Key, ctrl);
+            info.setActive (multitrack);
+            break;
+        case CommandIDs::viewNextProject:
+            info.setInfo ("Next Project Tab", "Switch to the next multitrack project", "View", 0);
+            info.addDefaultKeypress (juce::KeyPress::tabKey, ctrl);
+            info.setActive (multitrack && projects.size() > 1);
+            break;
+        case CommandIDs::viewPreviousProject:
+            info.setInfo ("Previous Project Tab", "Switch to the previous multitrack project", "View", 0);
+            info.addDefaultKeypress (juce::KeyPress::tabKey, ctrl | juce::ModifierKeys::shiftModifier);
+            info.setActive (multitrack && projects.size() > 1);
+            break;
         case CommandIDs::editInvertSelection:
             info.setInfo ("Invert Selection", "Select everything that isn't selected", "Edit", 0);
             info.addDefaultKeypress ('i', ctrl | juce::ModifierKeys::shiftModifier);
@@ -2090,6 +2111,9 @@ bool MainComponent::perform (const InvocationInfo& invocation)
         case CommandIDs::editSelectNextSilence: selectNextSilence(); return true;
         case CommandIDs::editSelectSilences:    selectSilences(); return true;
         case CommandIDs::editInvertSelection:   invertSelection(); return true;
+        case CommandIDs::fileCloseProject:      closeProject (activeProject); return true;
+        case CommandIDs::viewNextProject:       switchProject ((activeProject + 1) % (int) projects.size()); return true;
+        case CommandIDs::viewPreviousProject:   switchProject ((activeProject + (int) projects.size() - 1) % (int) projects.size()); return true;
         case CommandIDs::viewMarkers:           markerPanelClosedByUser = markerPanelShown; showMarkerPanel (! markerPanelShown); return true;
         case CommandIDs::helpReportProblem:     showReportProblem(); return true;
         case CommandIDs::helpUserGuide:         writeUserGuide (commands, POINTWAVE_VERSION).startAsProcess(); return true;

@@ -13,6 +13,7 @@ inline juce::File writeUserGuide (juce::ApplicationCommandManager& commands, con
     const std::pair<const char*, juce::CommandID> keys[] = {
         { "fileOpen", CommandIDs::fileOpen }, { "fileSave", CommandIDs::fileSave }, { "fileSaveAs", CommandIDs::fileSaveAs },
         { "fileRender", CommandIDs::fileRender }, { "fileNewSession", CommandIDs::fileNewSession },
+        { "viewNextProject", CommandIDs::viewNextProject }, { "fileCloseProject", CommandIDs::fileCloseProject },
         { "editUndo", CommandIDs::editUndo }, { "editRedo", CommandIDs::editRedo }, { "editCut", CommandIDs::editCut },
         { "editCopy", CommandIDs::editCopy }, { "editPaste", CommandIDs::editPaste }, { "editDelete", CommandIDs::editDelete },
         { "editTrim", CommandIDs::editTrim }, { "editSelectAll", CommandIDs::editSelectAll },
@@ -96,6 +97,7 @@ inline juce::File writeUserGuide (juce::ApplicationCommandManager& commands, con
 <li>{clipSplit} splits the clip at the cursor; {clipTrimStartToCursor} and {clipTrimEndToCursor} trim it to the cursor. {clipProperties} (or double-click) sets exact times, fades and volume.</li>
 <li>Each track has mute, solo, volume and pan. {navNextEdge} jumps between clip edges.</li>
 <li>Save the project with {fileSave} (a .pwsession file; it refers to your audio files). Render writes the mix exactly as you hear it.</li>
+<li>Several projects can be open at once, each in a tab above the tracks: {fileNewSession} or + opens a new one, {viewNextProject} switches tabs and {fileCloseProject} closes one. Copy a clip in one tab and paste it in another.</li>
 </ul>
 
 <h2>7. If something goes wrong</h2>

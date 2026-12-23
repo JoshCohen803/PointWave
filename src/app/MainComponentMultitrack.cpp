@@ -20,6 +20,11 @@ double MainComponent::sessionRate() const
 void MainComponent::setupMultitrack()
 {
     addChildComponent (multitrackView);
+    addChildComponent (projectTabs);
+    projectTabs.onSelect = [this] (int i) { switchProject (i); };
+    projectTabs.onClose = [this] (int i) { closeProject (i); };
+    projectTabs.onAdd = [this] { addProject(); };
+    refreshProjectTabs();
 
     multitrackView.onCursorSet = [this] (double seconds)
     {
@@ -102,6 +107,7 @@ void MainComponent::setMultitrackMode (bool on)
 
         waveform.setVisible (! on);
         multitrackView.setVisible (on);
+        projectTabs.setVisible (on);
         meter.reset();
         resized();
     }
@@ -164,6 +170,7 @@ void MainComponent::sessionEdited()
         }
     }
 
+    refreshProjectTabs();
     updateLoopRegion();
     commands.commandStatusChanged();
     updateLcd();
@@ -197,6 +204,13 @@ void MainComponent::addClip (Clip clip, int track, bool replaceUnder)
 
     if (session.sampleRate <= 0.0 || ! session.hasClips())
         session.sampleRate = clip.data->sampleRate;
+
+    // A new project's lone empty track takes the first clip (and its name).
+    if (track < 0 && session.tracks.size() == 1 && session.tracks[0].clips.empty() && ! session.hasClips())
+    {
+        track = 0;
+        session.tracks[0].name = clip.name;
+    }
 
     if (! juce::isPositiveAndBelow (track, (int) session.tracks.size()))
     {
@@ -433,6 +447,22 @@ bool MainComponent::isSessionModified() const
 
 void MainComponent::openSession (const juce::File& file, std::function<void()> afterOpen)
 {
+    // Already open: go to its tab.
+    if (afterOpen == nullptr)
+    {
+        if (sessionFile == file)
+        {
+            setMultitrackMode (true);
+            return;
+        }
+        for (int i = 0; i < (int) projects.size(); ++i)
+            if (i != activeProject && projects[(size_t) i].file == file)
+            {
+                switchProject (i);
+                return;
+            }
+    }
+
     juce::Component::SafePointer<MainComponent> safeThis (this);
     auto* cancelFlag = &shuttingDown;
     statusBar.setSections ({ "Opening " + file.getFileName() + "..." });
@@ -454,6 +484,14 @@ void MainComponent::openSession (const juce::File& file, std::function<void()> a
                 self->showEditError (loaded->error);
                 self->updateStatus();
                 return;
+            }
+
+            // A project with clips stays open: this one gets a tab of its own.
+            if (self->session.hasClips())
+            {
+                if (! self->canSwitchProject())
+                    return;
+                self->addProject();
             }
 
             if (self->engine.isPlaying())
@@ -510,6 +548,7 @@ void MainComponent::saveSession (bool askForName, std::function<void (bool)> onD
         sessionFile = target;
         sessionSavedVersion = sessionVersion;
         addRecentSession (target);
+        refreshProjectTabs();
         commands.commandStatusChanged();
         updateStatus();
         refreshUpdateBar();

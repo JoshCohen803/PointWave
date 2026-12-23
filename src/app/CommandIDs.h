@@ -106,6 +106,10 @@ enum CommandIDs : int
     helpReportProblem,
     helpShortcutCard,
     helpUserGuide,
+    // Project tabs (6.26)
+    fileCloseProject,
+    viewNextProject,
+    viewPreviousProject,
 };
 
 // Effects > (built-in effect N) is effectBase + N (index into builtInEffects()).

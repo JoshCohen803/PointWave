@@ -264,39 +264,18 @@ void MainComponent::showClipMenu (MultitrackView::ClipRef ref, double seconds)
 
 void MainComponent::newSession()
 {
-    if (isSessionModified() && ! sessionDiscardConfirmed)
+    // A project with clips stays open in its own tab; the new one gets a tab of its own.
+    if (session.hasClips())
     {
-        juce::Component::SafePointer<MainComponent> safeThis (this);
-        const auto name = sessionFile != juce::File() ? sessionFile.getFileNameWithoutExtension() : juce::String ("the current project");
-        juce::NativeMessageBox::showForOptionsAsync (
-            juce::MessageBoxOptions()
-                .withIconType (juce::MessageBoxIconType::WarningIcon)
-                .withTitle ("New Project")
-                .withMessage ("Save changes to " + name + " first?")
-                .withButton ("Save", 1)
-                .withButton ("Don't Save", 2)
-                .withButton ("Cancel", 0),
-            [safeThis] (int result)
-            {
-                auto* self = safeThis.getComponent();
-                if (self == nullptr || result == 0)
-                    return;
-                if (result == 2)
-                {
-                    self->sessionDiscardConfirmed = true;
-                    self->newSession();
-                    return;
-                }
-                self->saveSession (false, [safeThis] (bool saved)
-                {
-                    if (auto* me = safeThis.getComponent(); me != nullptr && saved)
-                        me->newSession();
-                });
-            });
+        addProject();
         return;
     }
+    resetSession();
+}
 
-    if (engine.isPlaying())
+void MainComponent::resetSession()
+{
+    if (engine.isPlaying() && multitrack)
         stopPlayback();
 
     session = {};
@@ -305,6 +284,7 @@ void MainComponent::newSession()
     session.tracks.push_back (std::move (first));
     sessionUndo.clear();
     sessionRedo.clear();
+    pendingClips.clear();
     sessionFile = juce::File();
     ++sessionVersion;
     sessionSavedVersion = sessionVersion;
@@ -316,6 +296,172 @@ void MainComponent::newSession()
     multitrackView.sessionChanged();
     multitrackView.zoomToFit();
     sessionEdited();
+}
+
+// --- Project tabs --------------------------------------------------------------------
+
+juce::String MainComponent::projectName() const
+{
+    return sessionFile != juce::File() ? sessionFile.getFileNameWithoutExtension() : untitledProjectName;
+}
+
+void MainComponent::stashProject (ProjectTab& tab)
+{
+    tab.session = std::move (session);
+    tab.undo = std::move (sessionUndo);
+    tab.redo = std::move (sessionRedo);
+    tab.pending = std::move (pendingClips);
+    tab.discardConfirmed = sessionDiscardConfirmed;
+    tab.file = sessionFile;
+    tab.version = sessionVersion;
+    tab.savedVersion = sessionSavedVersion;
+    tab.autosaved = autosavedSessionVersion;
+    tab.untitledName = untitledProjectName;
+    tab.view = multitrackView.getViewState();
+    session = {};
+    sessionUndo.clear();
+    sessionRedo.clear();
+    pendingClips.clear();
+}
+
+void MainComponent::restoreProject (ProjectTab& tab)
+{
+    session = std::move (tab.session);
+    sessionUndo = std::move (tab.undo);
+    sessionRedo = std::move (tab.redo);
+    pendingClips = std::move (tab.pending);
+    sessionDiscardConfirmed = tab.discardConfirmed;
+    sessionFile = tab.file;
+    sessionVersion = tab.version;
+    sessionSavedVersion = tab.savedVersion;
+    autosavedSessionVersion = tab.autosaved;
+    untitledProjectName = tab.untitledName;
+    const auto view = tab.view;
+    tab = {};
+    multitrackView.setViewState (view);
+}
+
+bool MainComponent::canSwitchProject()
+{
+    if (recorder.isRecording())
+    {
+        showEditError ("Stop recording before switching projects.");
+        return false;
+    }
+    if (engine.isPlaying() && multitrack)
+        stopPlayback();
+    return true;
+}
+
+void MainComponent::addProject()
+{
+    if (! canSwitchProject())
+        return;
+
+    stashProject (projects[(size_t) activeProject]);
+    ++activeProject;
+    projects.insert (projects.begin() + activeProject, ProjectTab {});
+    untitledProjectName = "Project " + juce::String (nextUntitledProject++);
+    autosavedSessionVersion = -1;
+    resetSession();
+}
+
+void MainComponent::switchProject (int index)
+{
+    if (! juce::isPositiveAndBelow (index, (int) projects.size()) || index == activeProject || ! canSwitchProject())
+        return;
+
+    stashProject (projects[(size_t) activeProject]);
+    activeProject = index;
+    restoreProject (projects[(size_t) index]);
+    setMultitrackMode (true);
+
+    // Clips still loading when this project was put away can land now.
+    const auto ready = docs;
+    for (const auto& d : ready)
+        if (d->isReady())
+            addPendingClips (d);
+
+    sessionEdited();
+}
+
+void MainComponent::closeProject (int index)
+{
+    if (! juce::isPositiveAndBelow (index, (int) projects.size()))
+        return;
+    if (index != activeProject)
+    {
+        switchProject (index);
+        if (index != activeProject)
+            return;
+    }
+
+    if (isSessionModified() && ! sessionDiscardConfirmed)
+    {
+        juce::Component::SafePointer<MainComponent> safeThis (this);
+        juce::NativeMessageBox::showForOptionsAsync (
+            juce::MessageBoxOptions()
+                .withIconType (juce::MessageBoxIconType::WarningIcon)
+                .withTitle ("Close Project")
+                .withMessage ("Save changes to " + projectName() + " first?")
+                .withButton ("Save", 1)
+                .withButton ("Don't Save", 2)
+                .withButton ("Cancel", 0),
+            [safeThis] (int result)
+            {
+                auto* self = safeThis.getComponent();
+                if (self == nullptr || result == 0)
+                    return;
+                if (result == 2)
+                {
+                    self->sessionDiscardConfirmed = true;
+                    self->closeProject (self->activeProject);
+                    return;
+                }
+                self->saveSession (false, [safeThis] (bool saved)
+                {
+                    if (auto* me = safeThis.getComponent(); me != nullptr && saved)
+                        me->closeProject (me->activeProject);
+                });
+            });
+        return;
+    }
+
+    if (! canSwitchProject())
+        return;
+
+    if (projects.size() == 1)
+    {
+        // The last project: leave an empty one in its place.
+        untitledProjectName = "Project " + juce::String (nextUntitledProject++);
+        autosavedSessionVersion = -1;
+        resetSession();
+        return;
+    }
+
+    projects.erase (projects.begin() + activeProject);
+    activeProject = juce::jmin (activeProject, (int) projects.size() - 1);
+    restoreProject (projects[(size_t) activeProject]);
+    setMultitrackMode (true);
+    sessionEdited();
+}
+
+void MainComponent::refreshProjectTabs()
+{
+    std::vector<ProjectTabs::Tab> tabs;
+    for (int i = 0; i < (int) projects.size(); ++i)
+    {
+        if (i == activeProject)
+        {
+            tabs.push_back ({ projectName(), isSessionModified() });
+        }
+        else
+        {
+            const auto& p = projects[(size_t) i];
+            tabs.push_back ({ p.file != juce::File() ? p.file.getFileNameWithoutExtension() : p.untitledName, p.isModified() });
+        }
+    }
+    projectTabs.setTabs (std::move (tabs), activeProject);
 }
 
 void MainComponent::addRecentSession (const juce::File& file)

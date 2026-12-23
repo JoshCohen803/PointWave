@@ -20,6 +20,7 @@
 #include "update/UpdateManager.h"
 #include "ui/WaveformView.h"
 #include "ui/MultitrackView.h"
+#include "ui/ProjectTabs.h"
 #include "ui/Splitter.h"
 
 namespace pointwave
@@ -266,6 +267,15 @@ private:
     void insertFileAtCursor();
     void showClipMenu (MultitrackView::ClipRef clip, double seconds);
     void newSession();
+    void resetSession();
+    // Project tabs: several multitrack projects open at once. The active one lives in the
+    // session members above; the others wait in projects[] (projects[activeProject] is empty).
+    void addProject();
+    void switchProject (int index);
+    void closeProject (int index);
+    void refreshProjectTabs();
+    bool canSwitchProject();
+    juce::String projectName() const;
     void addRecentSession (const juce::File& file);
     void addRecentSessionsMenu (juce::PopupMenu& menu);
     std::optional<Clip> clipClipboard;
@@ -331,6 +341,25 @@ private:
     bool sessionDiscardConfirmed = false;
     juce::File sessionFile;              // where the session was last saved or opened from
     int sessionVersion = 0, sessionSavedVersion = 0;
+    juce::String untitledProjectName { "Project 1" };
+    int nextUntitledProject = 2;
+    struct ProjectTab
+    {
+        Session session;
+        std::vector<SessionStep> undo, redo;
+        std::vector<PendingClip> pending;
+        bool discardConfirmed = false;
+        juce::File file;
+        int version = 0, savedVersion = 0, autosaved = -1;
+        juce::String untitledName;
+        MultitrackView::ViewState view;
+        bool isModified() const { return session.hasClips() && version != savedVersion; }
+    };
+    std::vector<ProjectTab> projects = std::vector<ProjectTab> (1);
+    int activeProject = 0;
+    ProjectTabs projectTabs;
+    void stashProject (ProjectTab& tab);
+    void restoreProject (ProjectTab& tab);
     LevelMeter meter;
     OutputPanel outputPanel;
 

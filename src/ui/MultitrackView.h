@@ -59,6 +59,22 @@ public:
         bool operator== (const ClipRef&) const = default;
     };
     ClipRef getSelectedClip() const noexcept { return selected; }
+
+    // Where the view is and what is selected: each project tab keeps its own.
+    struct ViewState
+    {
+        double viewStart = 0.0, secondsPerPixel = 0.05, cursor = 0.0;
+        bool fit = true;
+        int scrollY = 0, selectedTrack = -1;
+        ClipRef selected;
+    };
+    ViewState getViewState() const { return { viewStart, secondsPerPixel, cursor, fit, scrollY, selectedTrack, selected }; }
+    void setViewState (const ViewState& s)
+    {
+        viewStart = s.viewStart; secondsPerPixel = s.secondsPerPixel; cursor = s.cursor; fit = s.fit;
+        scrollY = s.scrollY; selectedTrack = s.selectedTrack; selected = s.selected;
+        sessionChanged();
+    }
     bool hasSelectedClip() const noexcept;
     void selectClip (ClipRef ref);
     int getSelectedTrack() const noexcept { return selectedTrack; }

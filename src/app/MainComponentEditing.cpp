@@ -35,7 +35,8 @@ bool MainComponent::canEdit() const
 bool MainComponent::anyUnsaved() const
 {
     return std::any_of (docs.begin(), docs.end(), [] (const auto& d) { return d->isReady() && d->isModified(); })
-        || isSessionModified();
+        || isSessionModified()
+        || std::any_of (projects.begin(), projects.end(), [] (const auto& p) { return ! p.discardConfirmed && p.isModified(); });
 }
 
 void MainComponent::showEditError (const juce::String& message)
@@ -853,7 +854,7 @@ void MainComponent::requestQuit()
     if (isSessionModified() && ! sessionDiscardConfirmed)
     {
         juce::Component::SafePointer<MainComponent> safeThis (this);
-        const auto name = sessionFile != juce::File() ? sessionFile.getFileNameWithoutExtension() : juce::String ("the multitrack project");
+        const auto name = projectName();
         juce::NativeMessageBox::showForOptionsAsync (
             juce::MessageBoxOptions()
                 .withIconType (juce::MessageBoxIconType::WarningIcon)
@@ -883,6 +884,17 @@ void MainComponent::requestQuit()
             });
         return;
     }
+
+    // Project tabs in the background: bring each edited one forward to ask about it.
+    for (int i = 0; i < (int) projects.size(); ++i)
+        if (i != activeProject && projects[(size_t) i].isModified() && ! projects[(size_t) i].discardConfirmed)
+        {
+            if (! canSwitchProject())
+                return;
+            switchProject (i);
+            requestQuit();
+            return;
+        }
 
     // Ask about each edited file in turn; any Cancel stops the quit.
     auto pending = std::make_shared<std::vector<std::shared_ptr<AudioDocument>>>();

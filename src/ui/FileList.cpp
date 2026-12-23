@@ -61,6 +61,19 @@ FileList::FileList (const std::vector<std::shared_ptr<AudioDocument>>& documents
     add.setIconScale (0.55f);
     add.onClick = [this] { if (onAdd) onAdd(); };
     addAndMakeVisible (add);
+
+    // One X button, moved over whichever row the mouse is on, so closing a file never selects it first.
+    closeRow.setIconScale (0.45f);
+    closeRow.onClick = [this]
+    {
+        const auto row = hoverRow;
+        setHoverRow (-1);
+        if (onClose != nullptr && juce::isPositiveAndBelow (row, (int) docs.size()))
+            onClose (row);
+    };
+    addChildComponent (closeRow);
+    list.addMouseListener (this, true);
+    closeRow.addMouseListener (this, false);
 }
 
 void FileList::setActiveIndex (int index)
@@ -72,8 +85,21 @@ void FileList::setActiveIndex (int index)
         list.deselectAllRows();
 }
 
+void FileList::setPlayingIndex (int index)
+{
+    if (index != playingRow)
+    {
+        playingRow = index;
+        list.repaint();
+    }
+}
+
 void FileList::refresh()
 {
+    if (hoverRow >= (int) docs.size())
+        setHoverRow (-1);
+    else
+        setHoverRow (hoverRow);   // rows may have moved
     list.updateContent();
     list.repaint();
     repaint();
@@ -125,6 +151,35 @@ void FileList::resized()
     list.setBounds (r.reduced (8, 0).withTrimmedBottom (8));
 }
 
+void FileList::setHoverRow (int row)
+{
+    hoverRow = juce::isPositiveAndBelow (row, (int) docs.size()) ? row : -1;
+    if (hoverRow < 0)
+    {
+        closeRow.setVisible (false);
+        return;
+    }
+    const auto rowArea = list.getRowPosition (hoverRow, true).translated (list.getX(), list.getY());
+    closeRow.setBounds (rowArea.getRight() - 30, rowArea.getY() + 8, 24, 24);
+    closeRow.setVisible (rowArea.getBottom() > list.getY() && rowArea.getY() < list.getBottom());
+}
+
+void FileList::mouseMove (const juce::MouseEvent& e)
+{
+    if (e.eventComponent == &closeRow)
+        return;
+    const auto p = e.getEventRelativeTo (&list).getPosition();
+    setHoverRow (list.getRowContainingPosition (p.x, p.y));
+}
+
+void FileList::mouseExit (const juce::MouseEvent& e)
+{
+    // Leaving a row for the X button keeps it; leaving the list hides it.
+    const auto p = e.getEventRelativeTo (this).getPosition();
+    if (! closeRow.getBounds().contains (p) && ! list.getBounds().contains (p))
+        setHoverRow (-1);
+}
+
 int FileList::getNumRows()
 {
     return (int) docs.size();
@@ -148,10 +203,19 @@ void FileList::paintListBoxItem (int row, juce::Graphics& g, int width, int heig
 
     auto r = bounds.toNearestInt().reduced (10, 6);
     drawThumbnail (g, r.removeFromLeft (52).toFloat(), doc);
+    if (row == playingRow)
+    {
+        // A play badge on the thumbnail: this is the file you are hearing.
+        auto badge = juce::Rectangle<float> ((float) r.getX() - 20.0f, (float) r.getBottom() - 20.0f, 18.0f, 18.0f);
+        g.setColour (theme::accent);
+        g.fillEllipse (badge);
+        drawIcon (g, Icon::play, badge.reduced (4.0f), juce::Colours::white);
+    }
     r.removeFromLeft (12);
 
     // Name (with * when edited)
     auto nameRow = r.removeFromTop (r.getHeight() / 2);
+    nameRow.removeFromRight (24);   // room for the X
     g.setColour (theme::text);
     g.setFont (theme::semiboldFont (16.5f));
     g.drawText (doc.file.getFileName() + (doc.isReady() && doc.isModified() ? "  *" : ""), nameRow,

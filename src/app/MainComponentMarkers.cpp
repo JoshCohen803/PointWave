@@ -33,7 +33,7 @@ juce::int64 MainComponent::markerLength()
 juce::int64 MainComponent::markerCursor()
 {
     // While playing, mark what you are hearing (allowing for the output latency).
-    if (engine.isPlaying())
+    if (engine.isPlaying() && ! playingOther())
         return juce::jlimit<juce::int64> (0, markerLength(),
                                           (juce::int64) engine.positionHeardAt (juce::Time::getMillisecondCounterHiRes()));
     if (multitrack)
@@ -124,7 +124,7 @@ void MainComponent::jumpToMarker (bool forward)
     if (markers == nullptr)
         return;
     const auto from = multitrack ? (juce::int64) std::llround (multitrackView.getCursor() * markerRate())
-                                 : (engine.isPlaying() ? engine.getPosition() : activeDoc()->cursor);
+                                 : (engine.isPlaying() && ! playingOther() ? engine.getPosition() : activeDoc()->cursor);
     const int index = forward ? markers->nextAfter (from) : markers->lastBefore (from);
     if (index >= 0)
         goToMarkerPosition (markers->items[(size_t) index].position);

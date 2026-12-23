@@ -100,10 +100,15 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
 
     fileList.onSelect = [this] (int index) { setActive (index); };
     fileList.onAdd = [this] { commands.invokeDirectly (CommandIDs::fileOpen, true); };
+    fileList.onClose = [this] (int index)
+    {
+        if (juce::isPositiveAndBelow (index, (int) docs.size()))
+            requestClose (docs[(size_t) index]);
+    };
 
     waveform.onCursorSet = [this] (juce::int64 sample)
     {
-        if (engine.isPlaying())
+        if (engine.isPlaying() && ! playingOther())
         {
             // Clicking while playing jumps playback there, like ocenaudio.
             playEnd = activeDoc()->getNumSamples();
@@ -342,7 +347,7 @@ void MainComponent::onLoadFinished (const std::shared_ptr<AudioDocument>& doc, L
 
     if (activeDoc() == doc.get())
     {
-        if (! multitrack) // the mix is playing
+        if (! multitrack && ! playingOther()) // the mix, or another file, is playing
             engine.setSource (doc->data, envelopeOf (doc.get()));
         waveform.documentChanged();
         updateLoopRegion();
@@ -436,14 +441,20 @@ void MainComponent::setActive (int index)
     if (multitrack)
         setMultitrackMode (false); // picking a file shows it
 
-    if (engine.isPlaying())
+    // Switching files while one plays keeps it playing (Josh: look at or edit the next file while
+    // this one is on air). Previews and recordings still stop.
+    const bool keepPlaying = engine.isPlaying() && ! previewing && ! recorder.isRecording() && playingDoc != nullptr;
+    if (engine.isPlaying() && ! keepPlaying)
         stopPlayback();
 
     active = juce::isPositiveAndBelow (index, (int) docs.size()) ? index : -1;
     markerPanel.refresh();
     auto doc = active >= 0 ? docs[(size_t) active] : nullptr;
 
-    engine.setSource (doc != nullptr ? doc->data : nullptr, envelopeOf (doc.get()));
+    if (! keepPlaying || doc == playingDoc)
+        engine.setSource (doc != nullptr ? doc->data : nullptr, envelopeOf (doc.get()));
+    if (keepPlaying)
+        waveform.setPlayhead (-1);
     waveform.setDocument (doc);
     fileList.setActiveIndex (active);
     meter.reset();
@@ -454,9 +465,19 @@ void MainComponent::setActive (int index)
     updateLcd();
 }
 
+bool MainComponent::playingOther() const
+{
+    return engine.isPlaying() && ! multitrack && ! previewing && playingDoc != nullptr && playingDoc.get() != activeDoc();
+}
+
 void MainComponent::closeActive()
 {
-    auto doc = activeDocPtr();
+    requestClose (activeDocPtr());
+}
+
+// Close one file, asking about unsaved changes first (File > Close, or its X in Files).
+void MainComponent::requestClose (std::shared_ptr<AudioDocument> doc)
+{
     if (doc == nullptr)
         return;
 
@@ -528,6 +549,9 @@ void MainComponent::startPlayback()
         from = doc->cursor = 0;
     }
 
+    if (playingDoc != nullptr && playingDoc.get() != doc)
+        engine.setSource (doc->data, envelopeOf (doc));
+    playingDoc = activeDocPtr();
     updateLoopRegion();
     engine.play (from, playEnd);
     waveform.setPlayhead (from);
@@ -537,6 +561,12 @@ void MainComponent::startPlayback()
 void MainComponent::stopPlayback()
 {
     engine.stop();
+    if (playingDoc != nullptr && playingDoc.get() != activeDoc() && ! multitrack)
+    {
+        auto* doc = activeDoc();
+        engine.setSource (doc != nullptr ? doc->data : nullptr, envelopeOf (doc));
+    }
+    playingDoc = nullptr;
     waveform.setPlayhead (-1);
     multitrackView.setPlayhead (-1.0);
     updateStatus();
@@ -554,6 +584,17 @@ void MainComponent::pausePlayback()
         multitrackView.setCursor (juce::jmin (seconds, session.lengthSeconds()));
         multitrackView.ensureVisible (multitrackView.getCursor());
         updateLcd();
+        return;
+    }
+
+    if (playingOther())
+    {
+        // Pausing the file playing in the background leaves its cursor where it stopped.
+        auto other = playingDoc;
+        const auto at = engine.getPosition();
+        stopPlayback();
+        other->clearSelection();
+        other->cursor = juce::jlimit<juce::int64> (0, other->getNumSamples(), at);
         return;
     }
 
@@ -581,7 +622,7 @@ void MainComponent::cursorToPlayhead()
         return;
     }
 
-    if (engine.isPlaying())
+    if (engine.isPlaying() && ! playingOther())
         if (auto* doc = activeDoc())
         {
             doc->cursor = juce::jlimit<juce::int64> (0, doc->getNumSamples(), engine.getPosition());
@@ -617,7 +658,7 @@ void MainComponent::jumpBy (double seconds)
     const auto n = doc->getNumSamples();
     const auto delta = (juce::int64) (seconds * doc->getSampleRate());
 
-    if (engine.isPlaying())
+    if (engine.isPlaying() && ! playingOther())
     {
         const auto target = juce::jlimit<juce::int64> (0, n, engine.getPosition() + delta);
         engine.play (target, playEnd);
@@ -641,7 +682,7 @@ void MainComponent::goTo (juce::int64 sample)
     doc->cursor = juce::jlimit<juce::int64> (0, doc->getNumSamples(), sample);
     doc->clearSelection();
 
-    if (engine.isPlaying())
+    if (engine.isPlaying() && ! playingOther())
     {
         playEnd = doc->getNumSamples();
         updateLoopRegion();
@@ -700,6 +741,9 @@ void MainComponent::updateLoopRegion()
         return;
     }
 
+    if (playingOther())
+        return;   // the loop belongs to the file that is playing
+
     auto* doc = activeDoc();
     if (doc == nullptr || ! doc->isReady())
     {
@@ -729,7 +773,7 @@ void MainComponent::timerCallback()
     const bool playing = engine.isPlaying();
     if (playing && multitrack)
         multitrackView.setPlayhead ((double) engine.getPosition() / sessionRate());
-    else if (playing)
+    else if (playing && ! playingOther())
         waveform.setPlayhead (engine.getPosition() + (previewing ? previewOffset : 0));
 
     float peak[2], rms[2];
@@ -751,6 +795,13 @@ void MainComponent::timerCallback()
             waveform.repaint();
     }
 
+    {
+        int playingIndex = -1;
+        if (playing && ! multitrack && ! previewing && playingDoc != nullptr)
+            if (const auto it = std::find (docs.begin(), docs.end(), playingDoc); it != docs.end())
+                playingIndex = (int) std::distance (docs.begin(), it);
+        fileList.setPlayingIndex (playingIndex);
+    }
     toolbar.setPlaying (playing);
     toolbar.loop.setToggleState (loopOn, juce::dontSendNotification);
     updateViewButtons();
@@ -773,7 +824,8 @@ void MainComponent::updateLcd()
         return;
     }
 
-    auto* doc = activeDoc();
+    // While another file plays, the time display follows it (position, remaining, ENDS AT).
+    auto* doc = playingOther() ? playingDoc.get() : activeDoc();
     if (doc == nullptr || ! doc->isReady())
     {
         toolbar.lcd.setTimes (0.0, 0.0, -1.0);
@@ -826,6 +878,8 @@ void MainComponent::updateStatus()
         sections.add ("Saving... " + juce::String (juce::roundToInt (doc->saveProgress.load() * 100.0f)) + "%");
     else if (previewing)
         sections.add ("Previewing");
+    else if (playingOther())
+        sections.add ("Playing " + playingDoc->file.getFileName());
     else if (engine.isPlaying())
         sections.add (loopOn ? "Playing (loop)" : "Playing");
     else

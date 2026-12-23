@@ -6,7 +6,7 @@ A Windows audio editor for radio production.
 
 ## What it does
 
-- Opens WAV and MP3 (File > Open, Ctrl+O, or drag files onto the window). Several files can be open at once.
+- Opens WAV and MP3 (File > Open, Ctrl+O, or drag files onto the window). Several files can be open at once; hover a file in Files and click its X to close it. Switching to another file while one plays keeps it playing (it gets a play badge in Files, and the time display and ENDS AT follow it), so you can look at or edit the next file while this one is on air; Space stops it, and the next Space plays the file on screen.
 - Stereo waveform with a dB scale, an overview strip and a time ruler, or a spectrogram.
 - Playback with loop, a large time display with remaining time and the clock time it ends (ENDS AT, with seconds, from the PC's clock and allowing for the playback speed; in a narrow window a selection's length takes its place while stopped), and peak/RMS meters.
 - Always-visible Volume and Speed controls beside the meters. Volume changes only what you hear (not the file or the meters) and is remembered. Speed plays from 0.5x to 3x without changing the pitch (quick buttons for 1x, 1.25x, 1.5x and 2x; double-click the slider for 1x). Both work while audio plays, in waveform and multitrack.

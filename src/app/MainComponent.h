@@ -82,6 +82,7 @@ private:
     bool hasReadyDoc() const;
     void setActive (int index);
     void closeActive();
+    void requestClose (std::shared_ptr<AudioDocument> doc);
     void onLoadFinished (const std::shared_ptr<AudioDocument>& doc, LoadResult result);
     void startLoudnessAnalysis (const std::shared_ptr<AudioDocument>& doc);
     void showLoudnessStatistics();
@@ -335,6 +336,10 @@ private:
     bool loopOn = false;
     bool dragOver = false;
     juce::int64 playEnd = 0;
+    // The file playing in Waveform view. It keeps playing when another file is shown; playingOther()
+    // is true then, and the shown file is treated as stopped.
+    std::shared_ptr<AudioDocument> playingDoc;
+    bool playingOther() const;
     double lastTimerSeconds = 0.0;
 
     std::atomic<bool> shuttingDown { false };

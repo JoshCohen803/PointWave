@@ -68,7 +68,7 @@ void MainComponent::setDocumentData (AudioDocument& doc, std::shared_ptr<const A
 
     if (activeDoc() == &doc)
     {
-        if (! multitrack) // the mix is playing
+        if (! multitrack && ! playingOther()) // the mix, or another file, is playing
             engine.setSource (doc.data, envelopeOf (&doc));
         waveform.documentChanged();
         updateLoopRegion();
@@ -390,6 +390,8 @@ void MainComponent::showEffect (int effectIndex)
 
 void MainComponent::startPreview (int effectIndex, const ParamValues& values)
 {
+    if (playingOther())
+        stopPlayback();
     auto* doc = activeDoc();
     const auto& fx = *builtInEffects()[(size_t) effectIndex];
     if (doc == nullptr || ! doc->isReady())
@@ -735,7 +737,7 @@ void MainComponent::closeDocument (const std::shared_ptr<AudioDocument>& doc)
         return;
 
     const auto index = (int) std::distance (docs.begin(), it);
-    if (index == active)
+    if (index == active || doc == playingDoc)
         stopPlayback();
 
     docs.erase (it);
@@ -841,6 +843,8 @@ void MainComponent::requestQuit()
 
 void MainComponent::publishEnvelope()
 {
+    if (playingOther())
+        return;   // the engine is playing another file
     auto* doc = activeDoc();
     if (doc == nullptr || doc->envelope.isEmpty())
         engine.setEnvelope (nullptr);

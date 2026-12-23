@@ -38,6 +38,8 @@ SetupIconFile=..\resources\icon.ico
 UninstallDisplayIcon={app}\PointWave.exe
 CloseApplications=yes
 RestartApplications=no
+; Tell Windows the icons changed, so the taskbar and Start menu don't keep showing a cached old icon.
+ChangesAssociations=yes
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -50,6 +52,8 @@ Name: "{autoprograms}\PointWave"; Filename: "{app}\PointWave.exe"
 Name: "{autodesktop}\PointWave"; Filename: "{app}\PointWave.exe"; Tasks: desktopicon
 
 [Run]
+; Refresh Windows' icon cache (the taskbar keeps an old icon for the same exe path otherwise).
+Filename: "{sys}\ie4uinit.exe"; Parameters: "-show"; Flags: runhidden skipifdoesntexist
 ; Normal interactive install: offer to launch at the end.
 Filename: "{app}\PointWave.exe"; Description: "{cm:LaunchProgram,PointWave}"; Flags: nowait postinstall skipifsilent
 ; In-app updater: "PointWave-x.y.z-Setup.exe /VERYSILENT /RELAUNCH" restarts PointWave when done.

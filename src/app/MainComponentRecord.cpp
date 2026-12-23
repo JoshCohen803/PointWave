@@ -21,6 +21,8 @@ void MainComponent::startRecording()
 {
     if (recorder.isRecording() || rendering)
         return;
+    if (playingOther())
+        stopPlayback();
 
     auto* props = appProperties.getUserSettings();
     const auto deviceError = recorder.open (props->getValue ("recordDevice"));

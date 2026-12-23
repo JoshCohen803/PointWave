@@ -110,6 +110,8 @@ void MainComponent::showPluginEffect (const juce::PluginDescription& description
         }
 
         // Play the file itself (looping the selection) through the plug-in.
+        if (self->playingOther())
+            self->stopPlayback();   // the engine must hold this file
         self->engine.setInsert (plugin);
         self->pluginPreview = self->previewing = true;
         self->previewOffset = 0;

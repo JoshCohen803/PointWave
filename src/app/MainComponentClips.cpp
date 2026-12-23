@@ -387,7 +387,7 @@ void MainComponent::navigate (juce::CommandID command, bool bigStep)
             }
             else if (auto* doc = activeDoc(); doc != nullptr && doc->isReady())
             {
-                const auto from = engine.isPlaying() ? engine.getPosition() : doc->cursor;
+                const auto from = engine.isPlaying() && ! playingOther() ? engine.getPosition() : doc->cursor;
                 goTo (from + (juce::int64) std::llround (pixels * doc->samplesPerPixel));
             }
             break;

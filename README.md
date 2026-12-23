@@ -2,7 +2,7 @@
 
 A Windows audio editor for radio production.
 
-**Download:** the latest installer is on the [Releases page](https://github.com/JoshCohen803/PointWave/releases/latest). PointWave checks for updates by itself and can install them in one click (Help > Check for Updates, or Settings > Updates). Settings > Updates also has the update channel (Stable or Beta) and "Go back to an earlier version" if a new version causes trouble.
+**Download:** the latest installer is on the [Releases page](https://github.com/JoshCohen803/PointWave/releases/latest). PointWave checks for updates by itself and can install them in one click (Help > Check for Updates, or Settings > Updates). Settings > Updates also has the update channel (Stable or Beta) and "Go back to an earlier version" if a new version causes trouble. The installer makes .pwsession projects open in PointWave on double-click and adds PointWave to "Open with" for WAV, MP3 and FLAC.
 
 ## What it does
 

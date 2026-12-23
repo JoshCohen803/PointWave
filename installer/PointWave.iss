@@ -51,6 +51,26 @@ Source: "{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 Name: "{autoprograms}\PointWave"; Filename: "{app}\PointWave.exe"
 Name: "{autodesktop}\PointWave"; Filename: "{app}\PointWave.exe"; Tasks: desktopicon
 
+[Registry]
+; Per-user (or per-machine for an all-users install) file types, so no admin rights are needed:
+; double-clicking a .pwsession opens it in PointWave, and PointWave is offered under
+; "Open with" for WAV, MP3 and FLAC without taking over the default player.
+Root: HKA; Subkey: "Software\Classes\.pwsession"; ValueType: string; ValueName: ""; ValueData: "PointWave.Project"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\PointWave.Project"; ValueType: string; ValueName: ""; ValueData: "PointWave Project"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\PointWave.Project\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\PointWave.exe,0"
+Root: HKA; Subkey: "Software\Classes\PointWave.Project\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\PointWave.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\PointWave.Audio"; ValueType: string; ValueName: ""; ValueData: "Audio file"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\PointWave.Audio\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\PointWave.exe,0"
+Root: HKA; Subkey: "Software\Classes\PointWave.Audio\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\PointWave.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\.wav\OpenWithProgids"; ValueType: string; ValueName: "PointWave.Audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.mp3\OpenWithProgids"; ValueType: string; ValueName: "PointWave.Audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.flac\OpenWithProgids"; ValueType: string; ValueName: "PointWave.Audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\PointWave.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "PointWave"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Applications\PointWave.exe\SupportedTypes"; ValueType: string; ValueName: ".wav"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\PointWave.exe\SupportedTypes"; ValueType: string; ValueName: ".mp3"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\PointWave.exe\SupportedTypes"; ValueType: string; ValueName: ".flac"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\PointWave.exe\SupportedTypes"; ValueType: string; ValueName: ".pwsession"; ValueData: ""
+
 [Run]
 ; Refresh Windows' icon cache (the taskbar keeps an old icon for the same exe path otherwise).
 Filename: "{sys}\ie4uinit.exe"; Parameters: "-show"; Flags: runhidden skipifdoesntexist

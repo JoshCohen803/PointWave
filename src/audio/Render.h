@@ -30,13 +30,45 @@ struct RenderSettings
     static RenderSettings fromString (const juce::String&);
 };
 
+// Rough seconds per hour of audio for each step (one-hour file on a 2026 desktop, PointWaveTests bench):
+// mixing about 2, levelling to a loudness about 11, writing WAV about 1, FLAC about 5, MP3 about 84.
+// Used to share out the progress bar so the time left stays honest.
+inline float renderWriteCost (const RenderSettings& s)
+{
+    return s.format == RenderSettings::Format::mp3 ? 84.0f : s.format == RenderSettings::Format::flac ? 5.0f : 1.0f;
+}
+inline float renderFileCost (const RenderSettings& s) { return renderWriteCost (s) + (s.loudness < 0.0f ? 11.0f : 0.0f); }
+inline float renderLevelShare (const RenderSettings& s) { return 11.0f / (11.0f + renderWriteCost (s)); }
+constexpr float renderMixCost = 2.0f;
+
+// Progress through a render made of steps (mix, level, encode...), for the time-left estimate.
+// Each step reports 0..1 in `step`; the step covers [base, base + span] of the whole.
+struct RenderProgress
+{
+    std::atomic<float> step { 0.0f }, base { 0.0f }, span { 1.0f };
+
+    void begin (float newBase, float newSpan) noexcept
+    {
+        step.store (0.0f);
+        base.store (newBase);
+        span.store (newSpan);
+    }
+    float overall() const noexcept { return juce::jlimit (0.0f, 1.0f, base.load() + span.load() * juce::jlimit (0.0f, 1.0f, step.load())); }
+    std::atomic<int> part { 0 }, parts { 0 };   // when split at markers: the file being written (1-based) of how many
+};
+
 // Mixes a session snapshot to stereo at its own rate (background thread; may throw bad_alloc).
 std::shared_ptr<AudioData> renderSnapshot (const MixSnapshot&, std::atomic<float>& progress,
+                                           const std::function<bool()>& shouldCancel);
+std::shared_ptr<AudioData> renderSnapshot (const MixSnapshot&, RenderProgress& progress,
                                            const std::function<bool()>& shouldCancel);
 
 // Converts the rate if needed and writes the file. Background thread. Returns an error, or empty.
 juce::String renderToFile (const AudioData& audio, const RenderSettings&, const juce::File& target,
                            std::atomic<float>& progress, const std::function<bool()>& shouldCancel);
+// The same, reporting through the step of the whole render it was given (progress.begin).
+juce::String renderToFile (const AudioData& audio, const RenderSettings&, const juce::File& target,
+                           RenderProgress& progress, const std::function<bool()>& shouldCancel);
 
 // One file of a render split at markers: samples [start, end) of the source.
 struct RenderPart

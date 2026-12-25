@@ -25,6 +25,11 @@
 
 namespace pointwave
 {
+class RenderDialog;
+}
+
+namespace pointwave
+{
 // The window's content: owns the open files, the playback engine and all panels,
 // and handles the menu bar and every command.
 class MainComponent final : public juce::Component,
@@ -207,9 +212,11 @@ private:
     void renderPresetsChanged (const std::vector<RenderPreset>&);
     void showKeyboardShortcuts();
     void saveKeyMappings();
-    void startRender (RenderSettings settings, juce::File target);
+    void startRender (RenderSettings settings, juce::File target, RenderDialog* dialog);
     bool rendering = false;
-    std::atomic<float> renderProgress { 0.0f };
+    RenderProgress renderSteps;                       // read by the Render window and the status bar
+    std::atomic<bool> renderCancelled { false };
+    juce::Component::SafePointer<RenderDialog> renderDialog;
     juce::String renderName;
 
     void undo();

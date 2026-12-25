@@ -124,7 +124,7 @@ void MainComponent::showRenderDialog (int presetIndex)
                    : juce::File::getSpecialLocation (juce::File::userMusicDirectory);
 
     juce::Component::SafePointer<MainComponent> safeThis (this);
-    RenderDialog::show (request, this, [safeThis, renderKey] (RenderSettings chosen, juce::File target)
+    RenderDialog::show (request, this, [safeThis, renderKey] (RenderSettings chosen, juce::File target, RenderDialog& dialog)
     {
         if (auto* self = safeThis.getComponent())
         {
@@ -132,12 +132,12 @@ void MainComponent::showRenderDialog (int presetIndex)
             props->setValue ("renderSettings", chosen.toString());
             props->setValue ("renderFolder", target.getParentDirectory().getFullPathName());
             rememberRender (*props, renderKey, target, chosen.scot);
-            self->startRender (chosen, target);
+            self->startRender (chosen, target, &dialog);
         }
     });
 }
 
-void MainComponent::startRender (RenderSettings settings, juce::File target)
+void MainComponent::startRender (RenderSettings settings, juce::File target, RenderDialog* dialog)
 {
     std::shared_ptr<const MixSnapshot> mix;
     std::shared_ptr<const AudioData> data;
@@ -156,20 +156,46 @@ void MainComponent::startRender (RenderSettings settings, juce::File target)
         markers = doc->markers;
     }
     if (mix == nullptr && data == nullptr)
+    {
+        if (dialog != nullptr)
+            dialog->showResult (false, "Nothing to render", "The file or project is no longer open.", {});
         return;
+    }
 
     rendering = true;
-    renderProgress = 0.0f;
+    renderCancelled = false;
     renderName = target.getFileName();
     commands.commandStatusChanged();
 
+    // Share the progress bar between mixing and writing by how long each usually takes, so the
+    // time left is honest; and make a first guess at the time from the length.
+    const double hours = (mix != nullptr ? (double) mix->numSamples / mix->sampleRate : data->getLengthSeconds()) / 3600.0;
+    const float mixCost = mix != nullptr ? renderMixCost : 0.0f;
+    const float fileCost = renderFileCost (settings);
+    const float mixShare = mixCost / (mixCost + fileCost);
+    renderSteps.begin (0.0f, mixShare);
+    renderSteps.part = 0;
+    renderSteps.parts = 0;
+
+    renderDialog = dialog;
+    if (dialog != nullptr)
+    {
+        juce::Component::SafePointer<MainComponent> safeCancel (this);
+        dialog->showProgress (target.getFileName(), renderSteps, hours * (mixCost + fileCost), [safeCancel]
+        {
+            if (auto* self = safeCancel.getComponent())
+                self->renderCancelled = true;
+        });
+    }
+
     juce::Component::SafePointer<MainComponent> safeThis (this);
     auto* cancelFlag = &shuttingDown;
-    auto* progress = &renderProgress;
+    auto* userCancel = &renderCancelled;
+    auto* progress = &renderSteps;
 
-    loader.addJob ([safeThis, mix, data, envelope, markers, settings, target, cancelFlag, progress]
+    loader.addJob ([safeThis, mix, data, envelope, markers, settings, target, cancelFlag, userCancel, progress, mixShare]
     {
-        auto cancelled = [cancelFlag] { return cancelFlag->load(); };
+        auto cancelled = [cancelFlag, userCancel] { return cancelFlag->load() || userCancel->load(); };
         juce::String error;
         juce::StringArray written;
         try
@@ -185,8 +211,17 @@ void MainComponent::startRender (RenderSettings settings, juce::File target)
             else if (settings.splitAtMarkers && ! markers.isEmpty())
             {
                 // One file per part. Each gets the loudness (and the WO title) on its own.
-                for (const auto& part : splitRender (markers, audio->numSamples, target))
+                const auto parts = splitRender (markers, audio->numSamples, target);
+                progress->parts = (int) parts.size();
+                for (size_t i = 0; i < parts.size() && ! cancelled(); ++i)
                 {
+                    const auto& part = parts[i];
+                    progress->part = (int) i + 1;
+                    // Each part's share of the writing, by its length.
+                    const float before = (float) part.start / (float) juce::jmax<juce::int64> (1, audio->numSamples);
+                    const float length = (float) (part.end - part.start) / (float) juce::jmax<juce::int64> (1, audio->numSamples);
+                    progress->begin (mixShare + (1.0f - mixShare) * before, (1.0f - mixShare) * length);
+
                     AudioData piece;
                     piece.buffer = edit::copyRange (*audio, part.start, part.end - part.start);
                     piece.sampleRate = audio->sampleRate;
@@ -205,7 +240,10 @@ void MainComponent::startRender (RenderSettings settings, juce::File target)
                 }
             }
             else
+            {
+                progress->begin (mixShare, 1.0f - mixShare);
                 error = renderToFile (*audio, settings, target, *progress, cancelled);
+            }
         }
         catch (const std::bad_alloc&)
         {
@@ -214,8 +252,9 @@ void MainComponent::startRender (RenderSettings settings, juce::File target)
 
         if (cancelFlag->load())
             return;
+        const bool wasCancelled = userCancel->load();
 
-        juce::MessageManager::callAsync ([safeThis, error, target, settings, written]
+        juce::MessageManager::callAsync ([safeThis, error, target, settings, written, wasCancelled]
         {
             auto* self = safeThis.getComponent();
             if (self == nullptr)
@@ -224,18 +263,34 @@ void MainComponent::startRender (RenderSettings settings, juce::File target)
             self->rendering = false;
             self->commands.commandStatusChanged();
             self->updateStatus();
+            auto* dialog = self->renderDialog.getComponent();
+            self->renderDialog = nullptr;
+
+            if (wasCancelled)
+                return; // the window closed when Cancel was clicked
 
             if (error.isNotEmpty())
             {
-                self->showEditError ("Couldn't render " + target.getFileName() + ".\n\n" + error);
+                if (dialog != nullptr)
+                    dialog->showResult (false, "Couldn't render " + target.getFileName(), error, {});
+                else
+                    self->showEditError ("Couldn't render " + target.getFileName() + ".\n\n" + error);
                 return;
             }
 
+            const auto heading = written.isEmpty() ? "Rendered " + target.getFileName()
+                                                   : "Rendered " + juce::String (written.size()) + " files: " + written[0]
+                                                         + (written.size() > 1 ? " ... " + written[written.size() - 1] : juce::String());
+            const auto detail = settings.describe() + "\n" + target.getParentDirectory().getFullPathName();
+            if (dialog != nullptr)
+            {
+                dialog->showResult (true, heading, detail, target.existsAsFile() ? target : target.getParentDirectory());
+                return;
+            }
             juce::NativeMessageBox::showForOptionsAsync (juce::MessageBoxOptions()
                                               .withIconType (juce::MessageBoxIconType::InfoIcon)
                                               .withTitle ("Render")
-                                              .withMessage ((written.isEmpty() ? "Rendered " + target.getFileName() : "Rendered " + juce::String (written.size()) + " files: " + written[0] + (written.size() > 1 ? " ... " + written[written.size() - 1] : juce::String())) + "\n" + settings.describe()
-                                                            + "\n\n" + target.getParentDirectory().getFullPathName())
+                                              .withMessage (heading + "\n" + detail)
                                               .withButton ("OK", 0)
                                               .withButton ("Show in Folder", 1)
                                               .withAssociatedComponent (self),

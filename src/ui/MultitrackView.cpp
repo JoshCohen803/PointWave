@@ -625,10 +625,23 @@ void MultitrackView::scrollByPages (double pages)
 void MultitrackView::ensureVisible (double seconds)
 {
     const auto visible = secondsPerPixel * lanesArea.getWidth();
-    if (seconds < viewStart || seconds > viewStart + visible)
+    const auto margin = visible * 0.1;
+    if (seconds < viewStart + margin * 0.5 || seconds > viewStart + visible - margin * 0.5)
     {
-        viewStart = seconds - visible * 0.1;
+        // Just past an edge (stepping with the arrow keys): slide along, keeping a margin, so
+        // the view moves with the cursor instead of jumping a screen. Further away: centre it.
+        const auto before = viewStart;
+        if (seconds < viewStart && seconds > viewStart - visible)
+            viewStart = seconds - margin;
+        else if (seconds > viewStart + visible - margin && seconds < viewStart + 2.0 * visible)
+            viewStart = seconds + margin - visible;
+        else if (seconds >= viewStart && seconds <= viewStart + margin)
+            viewStart = seconds - margin;
+        else
+            viewStart = seconds - visible * 0.5;
         clampView();
+        if (std::abs (viewStart - before) > secondsPerPixel * 0.5)
+            fit = false;
         updateScrollBars();
         repaint();
     }
@@ -1694,9 +1707,10 @@ void MultitrackView::paintDragInfo (juce::Graphics& g)
 double MultitrackView::rulerStep() const
 {
     const auto pxPerSecond = 1.0 / secondsPerPixel;
-    static constexpr double steps[] = { 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600 };
+    static constexpr double steps[] = { 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200 };
+    // A label every 72 px or so: "1:45:00" is about 50 px wide.
     for (auto s : steps)
-        if (s * pxPerSecond >= 110.0)
+        if (s * pxPerSecond >= 72.0)
             return s;
     return steps[std::size (steps) - 1];
 }
@@ -1792,11 +1806,23 @@ void MultitrackView::paintRuler (juce::Graphics& g)
     const auto pxPerSecond = 1.0 / secondsPerPixel;
     const double step = rulerStep();
     const int decimals = step < 0.1 ? 2 : step < 1.0 ? 1 : 0;
-    const int minorDivisions = (step / 5.0) * pxPerSecond >= 10.0 ? 5 : 2;
+    // Unlabelled ticks between the labels at the finest round time that still has room
+    // (e.g. every 5 minutes between 15-minute labels, every minute between 5-minute ones).
+    int minorDivisions = 1;
+    for (int div : { 2, 3, 4, 5, 6, 10, 12, 15 })
+    {
+        const double minor = step / div;
+        static constexpr double roundTimes[] = { 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800 };
+        const bool round = std::any_of (std::begin (roundTimes), std::end (roundTimes), [minor] (double r) { return std::abs (r - minor) < 1.0e-9; });
+        if (round && minor * pxPerSecond >= 9.0)
+            minorDivisions = div;
+    }
+    // Halfway ticks a little taller, when there are any.
+    const int half = minorDivisions % 2 == 0 ? minorDivisions / 2 : -1;
 
     const juce::Graphics::ScopedSaveState state (g);
     g.reduceClipRegion (area);
-    g.setFont (theme::uiFont (12.0f));
+    g.setFont (theme::uiFont (theme::minFontSize));
 
     const auto endSeconds = viewStart + secondsPerPixel * lanesArea.getWidth();
     for (auto k = (juce::int64) std::floor (viewStart / step); (double) k * step <= endSeconds + step; ++k)
@@ -1807,7 +1833,7 @@ void MultitrackView::paintRuler (juce::Graphics& g)
         g.fillRect (x, (float) area.getY() + 1.0f, 1.0f, 8.0f);
         g.setColour (theme::gridStrong);
         for (int m = 1; m < minorDivisions; ++m)
-            g.fillRect (xForSeconds (t + step * m / minorDivisions), (float) area.getY() + 1.0f, 1.0f, 4.0f);
+            g.fillRect (xForSeconds (t + step * m / minorDivisions), (float) area.getY() + 1.0f, 1.0f, m == half ? 6.0f : 4.0f);
 
         g.setColour (theme::textDim);
         g.drawText (formatTimeShort (t, decimals), juce::roundToInt (x) + 4, area.getY() + 2, 90, area.getHeight() - 2,

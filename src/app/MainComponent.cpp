@@ -866,7 +866,7 @@ void MainComponent::updateStatus()
                                  + " from " + recorder.getDeviceName());
         sections.add (outputSection());
         if (rendering && ! sections.isEmpty())
-            sections.set (0, "Rendering " + renderName + "... " + juce::String (juce::roundToInt (renderProgress.load() * 100.0f)) + "%");
+            sections.set (0, "Rendering " + renderName + "... " + juce::String (juce::roundToInt (renderSteps.overall() * 100.0f)) + "%");
         statusBar.setSections (sections);
         return;
     }
@@ -934,7 +934,7 @@ void MainComponent::updateStatus()
 
     sections.add (outputSection());
     if (rendering && ! sections.isEmpty())
-        sections.set (0, "Rendering " + renderName + "... " + juce::String (juce::roundToInt (renderProgress.load() * 100.0f)) + "%");
+        sections.set (0, "Rendering " + renderName + "... " + juce::String (juce::roundToInt (renderSteps.overall() * 100.0f)) + "%");
     statusBar.setSections (sections);
 }
 

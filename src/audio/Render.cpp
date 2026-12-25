@@ -47,6 +47,16 @@ RenderSettings RenderSettings::fromString (const juce::String& text)
 std::shared_ptr<AudioData> renderSnapshot (const MixSnapshot& mix, std::atomic<float>& progress,
                                            const std::function<bool()>& shouldCancel)
 {
+    RenderProgress steps;
+    steps.begin (0.0f, 0.5f);
+    auto out = renderSnapshot (mix, steps, shouldCancel);
+    progress.store (steps.overall());
+    return out;
+}
+
+std::shared_ptr<AudioData> renderSnapshot (const MixSnapshot& mix, RenderProgress& progress,
+                                           const std::function<bool()>& shouldCancel)
+{
     auto out = std::make_shared<AudioData>();
     out->sampleRate = mix.sampleRate;
     out->numChannels = 2;
@@ -61,7 +71,7 @@ std::shared_ptr<AudioData> renderSnapshot (const MixSnapshot& mix, std::atomic<f
             return nullptr;
         const int n = (int) juce::jmin<juce::int64> (chunk, mix.numSamples - pos);
         renderMix (mix, (double) pos, 1.0, out->buffer.getWritePointer (0, (int) pos), out->buffer.getWritePointer (1, (int) pos), n);
-        progress.store (0.5f * (float) (pos + n) / (float) juce::jmax<juce::int64> (1, mix.numSamples));
+        progress.step.store ((float) (pos + n) / (float) juce::jmax<juce::int64> (1, mix.numSamples));
     }
     return out;
 }
@@ -69,6 +79,19 @@ std::shared_ptr<AudioData> renderSnapshot (const MixSnapshot& mix, std::atomic<f
 juce::String renderToFile (const AudioData& audio, const RenderSettings& settings, const juce::File& target,
                            std::atomic<float>& progress, const std::function<bool()>& shouldCancel)
 {
+    RenderProgress steps;
+    const auto error = renderToFile (audio, settings, target, steps, shouldCancel);
+    progress.store (steps.overall());
+    return error;
+}
+
+juce::String renderToFile (const AudioData& audio, const RenderSettings& settings, const juce::File& target,
+                           RenderProgress& progress, const std::function<bool()>& shouldCancel)
+{
+    // This call's share of the whole render: levelling takes part of it, writing the rest.
+    const float base = progress.base.load(), span = progress.span.load();
+    // Levelling's share of this step (set from timings on a one-hour file, see bench).
+    const float levelShare = renderLevelShare (settings);
     double rate = settings.sampleRate > 0.0 ? settings.sampleRate : audio.sampleRate;
     if (settings.format == RenderSettings::Format::mp3 && ! platform::mp3SupportsRate (rate))
         rate = 44100.0;
@@ -93,6 +116,7 @@ juce::String renderToFile (const AudioData& audio, const RenderSettings& setting
     AudioData levelled;
     if (settings.loudness < 0.0f)
     {
+        progress.begin (base, span * levelShare);
         levelled.buffer = source->buffer;
         levelled.sampleRate = source->sampleRate;
         levelled.numChannels = source->numChannels;
@@ -103,22 +127,26 @@ juce::String renderToFile (const AudioData& audio, const RenderSettings& setting
                 juce::String error;
                 const ParamValues values { { "target", settings.loudness }, { "ceiling", -1.0f }, { "limit", 0.0f } };
                 if (! effect->process (levelled.buffer, levelled.sampleRate, values,
-                                       [&] (float p) { progress.store (0.5f + 0.2f * p); return ! shouldCancel(); }, error))
+                                       [&] (float p) { progress.step.store (p); return ! shouldCancel(); }, error))
                     return error.isNotEmpty() ? "Loudness: " + error : juce::String ("Cancelled");
             }
         source = &levelled;
     }
+    if (settings.loudness < 0.0f)
+        progress.begin (base + span * levelShare, span * (1.0f - levelShare));
+    else
+        progress.begin (base, span);
 
     if (settings.format == RenderSettings::Format::mp3)
-        return platform::writeMp3 (*source, target, settings.mp3Kbps, progress, shouldCancel);
+        return platform::writeMp3 (*source, target, settings.mp3Kbps, progress.step, shouldCancel);
     if (wo)
-        return writeWoAutomationWav (*source, settings.scot, target, progress, shouldCancel);
+        return writeWoAutomationWav (*source, settings.scot, target, progress.step, shouldCancel);
 
     SaveOptions options;
     options.bitsPerSample = settings.format == RenderSettings::Format::flac ? juce::jmin (24, settings.bitsPerSample)
                                                                            : settings.bitsPerSample;
     options.dither = options.bitsPerSample == 16;
-    return saveAudioFile (*source, target, options, progress, shouldCancel);
+    return saveAudioFile (*source, target, options, progress.step, shouldCancel);
 }
 } // namespace pointwave
 

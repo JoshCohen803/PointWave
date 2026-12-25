@@ -10,7 +10,8 @@ namespace pointwave
 {
 // File > Render: choose format, quality, sample rate and where to write; then onRender runs.
 // The WO Automation format adds the tags WideOrbit reads (title, artist, dates it may play).
-class RenderDialog final : public juce::Component
+class RenderDialog final : public juce::Component,
+                           private juce::Timer
 {
 public:
     struct Request
@@ -28,7 +29,7 @@ public:
         juce::int64 sourceLength = 0;  // in samples at sourceRate
     };
 
-    RenderDialog (Request r, std::function<void (RenderSettings, juce::File)> onRenderChosen)
+    RenderDialog (Request r, std::function<void (RenderSettings, juce::File, RenderDialog&)> onRenderChosen)
         : request (std::move (r)), onRender (std::move (onRenderChosen)), settings (request.settings)
     {
         for (auto* b : { &wav, &flac, &mp3, &wo })
@@ -106,6 +107,7 @@ public:
         renderButton.onClick = [this] { render(); };
         addAndMakeVisible (cancel);
         addAndMakeVisible (renderButton);
+        addChildComponent (showFolder);
 
         (settings.format == RenderSettings::Format::mp3 ? mp3 : settings.format == RenderSettings::Format::flac ? flac
          : settings.format == RenderSettings::Format::woAutomation ? wo : wav)
@@ -119,7 +121,7 @@ public:
         }
     }
 
-    static void show (Request request, juce::Component* parent, std::function<void (RenderSettings, juce::File)> onRender)
+    static void show (Request request, juce::Component* parent, std::function<void (RenderSettings, juce::File, RenderDialog&)> onRender)
     {
         juce::DialogWindow::LaunchOptions options;
         options.content.setOwned (new RenderDialog (std::move (request), std::move (onRender)));
@@ -132,9 +134,85 @@ public:
         options.launchAsync();
     }
 
+    // --- While rendering: the same window shows the progress, the time left and when it will be done.
+
+    // `estimatedSeconds`: a first guess from the length and format, used until there is enough
+    // progress to measure the real speed.
+    void showProgress (const juce::String& fileName, RenderProgress& progressToShow, double estimatedSeconds, std::function<void()> onCancelRender)
+    {
+        mode = Mode::rendering;
+        progressSource = &progressToShow;
+        renderFileName = fileName;
+        firstEstimate = juce::jmax (1.0, estimatedSeconds);
+        smoothedTotal = -1.0;
+        cancelRender = std::move (onCancelRender);
+        startMs = juce::Time::getMillisecondCounterHiRes();
+        for (auto* c : getChildren())
+            c->setVisible (false);
+        cancel.setButtonText ("Cancel");
+        cancel.setVisible (true);
+        cancel.onClick = [this]
+        {
+            if (mode != Mode::rendering)
+                return;
+            auto callback = std::move (cancelRender);
+            cancelRender = nullptr;
+            mode = Mode::done;
+            close();
+            if (callback)
+                callback();
+        };
+        setSize (620, 300);
+        updateTimes();
+        startTimerHz (4);
+        resized();
+        repaint();
+    }
+
+    // The render finished (or failed): say so here, with Show in Folder.
+    void showResult (bool ok, const juce::String& heading, const juce::String& detail, const juce::File& folderToShow)
+    {
+        stopTimer();
+        mode = Mode::done;
+        cancelRender = nullptr;
+        progressSource = nullptr;
+        resultOk = ok;
+        resultHeading = heading;
+        resultDetail = detail;
+        resultFolder = folderToShow;
+        totalSeconds = (juce::Time::getMillisecondCounterHiRes() - startMs) / 1000.0;
+        finishedAt = clockTime (0.0);
+        for (auto* c : getChildren())
+            c->setVisible (false);
+        cancel.setButtonText ("Close");
+        cancel.setVisible (true);
+        cancel.onClick = [this] { close(); };
+        showFolder.setVisible (ok && folderToShow != juce::File());
+        showFolder.onClick = [this] { resultFolder.revealToUser(); };
+        if (! isVisible())
+            return;
+        resized();
+        repaint();
+        cancel.grabKeyboardFocus();
+    }
+
+    bool isRendering() const noexcept { return mode == Mode::rendering; }
+
+    ~RenderDialog() override
+    {
+        // Closing the window while it renders cancels the render.
+        if (mode == Mode::rendering && cancelRender)
+            cancelRender();
+    }
+
     void paint (juce::Graphics& g) override
     {
         g.fillAll (theme::windowBg);
+        if (mode != Mode::settings)
+        {
+            paintProgress (g);
+            return;
+        }
         auto r = getLocalBounds().reduced (24, 20);
 
         g.setColour (theme::text);
@@ -191,6 +269,11 @@ public:
 
     void resized() override
     {
+        if (mode != Mode::settings)
+        {
+            layoutProgress();
+            return;
+        }
         auto r = getLocalBounds().reduced (24, 20);
         r.removeFromTop (58);
 
@@ -248,6 +331,143 @@ public:
     }
 
 private:
+    // --- Progress view
+    enum class Mode { settings, rendering, done };
+    Mode mode = Mode::settings;
+    RenderProgress* progressSource = nullptr;
+    std::function<void()> cancelRender;
+    juce::String renderFileName, resultHeading, resultDetail, finishedAt;
+    juce::File resultFolder;
+    bool resultOk = true;
+    double startMs = 0.0, firstEstimate = 60.0, smoothedTotal = -1.0, totalSeconds = 0.0;
+    double elapsedNow = 0.0, remainingNow = 0.0;
+    float fractionNow = 0.0f;
+    bool measured = false;
+    juce::TextButton showFolder { "Show in Folder" };
+    juce::Rectangle<int> barArea, leftCard, rightCard;
+
+    static juce::String clockDuration (double seconds)
+    {
+        const auto s = juce::roundToInt (juce::jmax (0.0, seconds));
+        const auto h = s / 3600, m = (s / 60) % 60, sec = s % 60;
+        return h > 0 ? juce::String::formatted ("%d:%02d:%02d", h, m, sec) : juce::String::formatted ("%d:%02d", m, sec);
+    }
+
+    static juce::String clockTime (double secondsFromNow)
+    {
+        const auto t = juce::Time::getCurrentTime() + juce::RelativeTime::seconds (juce::jmax (0.0, secondsFromNow));
+        auto text = t.formatted ("%I:%M:%S %p");
+        return text.startsWithChar ('0') ? text.substring (1) : text;
+    }
+
+    void timerCallback() override
+    {
+        updateTimes();
+        repaint();
+    }
+
+    void updateTimes()
+    {
+        if (progressSource == nullptr)
+            return;
+        elapsedNow = (juce::Time::getMillisecondCounterHiRes() - startMs) / 1000.0;
+        fractionNow = progressSource->overall();
+
+        // Early on, go by the first guess; then by the speed so far, smoothed so the
+        // finish time doesn't jump about.
+        measured = fractionNow >= 0.02f && elapsedNow >= 2.0;
+        if (measured)
+        {
+            const double total = elapsedNow / juce::jmax (0.001, (double) fractionNow);
+            smoothedTotal = smoothedTotal < 0.0 ? total : smoothedTotal * 0.85 + total * 0.15;
+            remainingNow = juce::jmax (0.0, smoothedTotal - elapsedNow);
+        }
+        else
+        {
+            remainingNow = juce::jmax (1.0, firstEstimate - elapsedNow);
+        }
+    }
+
+    void layoutProgress()
+    {
+        auto r = getLocalBounds().reduced (24, 20);
+        r.removeFromTop (58);
+        r.removeFromTop (14);
+        barArea = r.removeFromTop (14);
+        r.removeFromTop (12);
+        r.removeFromTop (22); // percent and elapsed
+        r.removeFromTop (12);
+        auto cards = r.removeFromTop (72);
+        leftCard = cards.removeFromLeft ((cards.getWidth() - 12) / 2);
+        cards.removeFromLeft (12);
+        rightCard = cards;
+
+        auto buttons = getLocalBounds().reduced (24, 20).removeFromBottom (38);
+        cancel.setBounds (buttons.removeFromRight (120));
+        buttons.removeFromRight (10);
+        showFolder.setBounds (buttons.removeFromRight (150));
+    }
+
+    void paintProgress (juce::Graphics& g)
+    {
+        auto r = getLocalBounds().reduced (24, 20);
+        const bool done = mode == Mode::done;
+
+        g.setColour (done && ! resultOk ? theme::error : theme::text);
+        g.setFont (theme::semiboldFont (18.0f));
+        g.drawText (done ? resultHeading : "Rendering " + renderFileName, r.removeFromTop (26), juce::Justification::centredLeft, true);
+        g.setColour (theme::textDim);
+        g.setFont (theme::uiFont (13.5f));
+        auto detail = done ? resultDetail : settings.describe();
+        if (! done && progressSource != nullptr && progressSource->parts.load() > 1)
+            detail << "   " << juce::String (juce::CharPointer_UTF8 ("\xc2\xb7")) << "   File " << juce::String (progressSource->part.load())
+                   << " of " << juce::String (progressSource->parts.load());
+        g.drawFittedText (detail, r.removeFromTop (done ? 44 : 20), juce::Justification::topLeft, done ? 2 : 1, 0.9f);
+
+        if (done)
+        {
+            if (resultOk)
+            {
+                g.setColour (theme::textDim);
+                g.setFont (theme::uiFont (13.5f));
+                g.drawText ("Took " + clockDuration (totalSeconds) + "   " + juce::String (juce::CharPointer_UTF8 ("\xc2\xb7")) + "   Finished at " + finishedAt,
+                            r.withTrimmedTop (34).removeFromTop (20), juce::Justification::centredLeft, true);
+            }
+            return;
+        }
+
+        // The bar
+        const auto bar = barArea.toFloat();
+        g.setColour (theme::controlBg);
+        g.fillRoundedRectangle (bar, bar.getHeight() * 0.5f);
+        g.setColour (theme::accent);
+        g.fillRoundedRectangle (bar.withWidth (juce::jmax (bar.getHeight(), bar.getWidth() * fractionNow)), bar.getHeight() * 0.5f);
+
+        auto line = barArea.translated (0, barArea.getHeight() + 12).withHeight (22);
+        g.setColour (theme::text);
+        g.setFont (theme::semiboldFont (16.0f));
+        g.drawText (juce::String (juce::roundToInt (fractionNow * 100.0f)) + "%", line, juce::Justification::centredLeft);
+        g.setColour (theme::textDim);
+        g.setFont (theme::uiFont (14.0f));
+        g.drawText ("Elapsed " + clockDuration (elapsedNow), line, juce::Justification::centredRight);
+
+        // Time left and the clock time it will be done, like the toolbar's time card.
+        auto card = [&g] (juce::Rectangle<int> area, const juce::String& label, const juce::String& value)
+        {
+            g.setColour (theme::lcdBg);
+            g.fillRoundedRectangle (area.toFloat(), theme::radius);
+            auto inner = area.reduced (16, 10);
+            g.setColour (theme::lcdLabel);
+            g.setFont (theme::semiboldFont (12.5f));
+            g.drawText (label, inner.removeFromTop (18), juce::Justification::centredLeft);
+            g.setColour (theme::lcdText);
+            g.setFont (theme::monoFont (24.0f, true));
+            g.drawFittedText (value, inner, juce::Justification::centredLeft, 1, 0.8f);
+        };
+        card (leftCard, measured ? "TIME LEFT" : "TIME LEFT (ESTIMATING)", (measured ? "" : "~") + clockDuration (remainingNow));
+        card (rightCard, "DONE AT ABOUT", clockTime (remainingNow));
+    }
+
     static juce::String khz (double rate)
     {
         return juce::String (rate / 1000.0, std::fmod (rate, 1000.0) == 0.0 ? 0 : 1) + " kHz";
@@ -546,9 +766,11 @@ private:
         auto callback = onRender;
         auto chosen = settings;
         chosen.splitAtMarkers = settings.splitAtMarkers && hasMarkers();
-        close();
+        // The window stays open and shows the progress (the callback calls showProgress).
         if (callback)
-            callback (chosen, file);
+            callback (chosen, file, *this);
+        else
+            close();
     }
 
     void close()
@@ -558,7 +780,7 @@ private:
     }
 
     Request request;
-    std::function<void (RenderSettings, juce::File)> onRender;
+    std::function<void (RenderSettings, juce::File, RenderDialog&)> onRender;
     RenderSettings settings;
 
     juce::TextButton wav { "WAV" }, flac { "FLAC" }, mp3 { "MP3" }, wo { "WO Automation" };

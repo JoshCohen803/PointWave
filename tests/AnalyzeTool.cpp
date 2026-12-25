@@ -9,6 +9,7 @@
 //   PointWaveTests markers           checks markers and WAV cue points (exit code 1 = fail)
 #include "analysis/Loudness.h"
 #include "audio/AudioData.h"
+#include "audio/Render.h"
 #include "tests/EffectsTest.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <iostream>
@@ -55,6 +56,27 @@ int main (int argc, char* argv[])
                   << serial.computeIntegrated() << " LUFS, " << serial.getTruePeakDb() << " dBTP\n";
         std::cout << "length " << result.data->getLengthSeconds() << " s, load " << (t1 - t0) / 1000.0 << " s, loudness " << (t2 - t1) / 1000.0
                   << " s (" << stats.integrated << " LUFS), memory " << (double) result.data->buffer.getNumChannels() * result.data->numSamples * 4 / 1048576.0 << " MB\n";
+        // How long each render step takes, to share out the progress bar (and the time left) fairly.
+        {
+            auto timeRender = [&] (pointwave::RenderSettings s, const char* what)
+            {
+                const auto target = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("pw-bench" + s.extension());
+                std::atomic<float> p { 0.0f };
+                const auto a = juce::Time::getMillisecondCounterHiRes();
+                const auto error = pointwave::renderToFile (*result.data, s, target, p, [] { return false; });
+                std::cout << what << ": " << (juce::Time::getMillisecondCounterHiRes() - a) / 1000.0 << " s " << error << "\n";
+                target.deleteFile();
+            };
+            pointwave::RenderSettings s;
+            timeRender (s, "WAV 24");
+            s.loudness = -16.0f;
+            timeRender (s, "WAV 24 + loudness");
+            s.loudness = 0.0f;
+            s.format = pointwave::RenderSettings::Format::mp3;
+            timeRender (s, "MP3 192");
+            s.loudness = -16.0f;
+            timeRender (s, "MP3 192 + loudness");
+        }
         return 0;
     }
 

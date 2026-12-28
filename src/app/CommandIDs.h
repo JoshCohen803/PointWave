@@ -110,6 +110,8 @@ enum CommandIDs : int
     fileCloseProject,
     viewNextProject,
     viewPreviousProject,
+    // Record to a new file even with a file open (6.30)
+    transportRecordNewFile,
 };
 
 // Effects > (built-in effect N) is effectBase + N (index into builtInEffects()).

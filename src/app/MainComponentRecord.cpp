@@ -1,6 +1,7 @@
-// MainComponent: recording. In Waveform view a take records to a new file that opens when it
-// stops. In Multitrack every armed track records its own input (the selected track is armed if
-// none are) while the other tracks play, and each take lands on its track where it started.
+// MainComponent: recording. In Waveform view a take goes into the open file: inserted at the cursor,
+// or over the selection (punch-in); with no file open (or Record to New File) it is a new file.
+// In Multitrack every armed track records its own input (the selected track, just for this take,
+// if none are) while the other tracks play, and each take lands on its track where it started.
 // There is no monitoring: the input is never played back.
 
 #include "app/MainComponent.h"
@@ -17,7 +18,7 @@ void MainComponent::toggleRecording()
         startRecording();
 }
 
-void MainComponent::startRecording()
+void MainComponent::startRecording (bool toNewFile)
 {
     if (recorder.isRecording() || rendering)
         return;
@@ -41,22 +42,25 @@ void MainComponent::startRecording()
     std::vector<Recorder::TakeSpec> specs;
     activeTakes.clear();
 
+    autoArmedTrack = -1;
     if (multitrack)
     {
-        // Record onto the armed tracks; with none armed, arm the selected track (or a new one).
+        // Record onto the armed tracks; with none armed, onto the selected track (or a new one).
+        // That track is armed only for this take, so the next take follows the selection again.
         if (std::none_of (session.tracks.begin(), session.tracks.end(), [] (const Track& t) { return t.armed; }))
         {
-            pushSessionUndo ("Arm Track for Recording");
             int t = multitrackView.getSelectedTrack();
             if (t < 0 || t >= (int) session.tracks.size())
             {
+                pushSessionUndo ("Add Track for Recording");
                 Track track;
                 track.name = session.newTrackName();
                 session.tracks.push_back (track);
                 t = (int) session.tracks.size() - 1;
+                sessionEdited();
             }
             session.tracks[(size_t) t].armed = true;
-            sessionEdited();
+            autoArmedTrack = t;
             multitrackView.sessionChanged();
         }
 
@@ -86,11 +90,21 @@ void MainComponent::startRecording()
         auto input = RecordInput::fromString (props->getValue ("recordInput", "1"));
         if (! fits (input))
             input = { 0, juce::jmin (channels, input.count) };
-        // With a selection, punch in: the take replaces the selection.
-        if (canEdit() && activeDoc()->hasSelection())
+        // Into the open file: with a selection, punch in (the take replaces the selection);
+        // without one, the take is inserted at the cursor (like ocenaudio). Record to New File,
+        // or no file open, makes a new file.
+        punchInsert = false;
+        if (! toNewFile && canEdit())
+        {
             punchDoc = docs[(size_t) active];
+            punchInsert = ! punchDoc->hasSelection();
+            if (punchInsert)
+                punchStart = punchEnd = punchDoc->cursor;
+        }
         const auto file = RecordingSettingsPage::recordingsFolder (*props).getNonexistentChildFile (
-            punchDoc != nullptr ? "Punch-in " + punchDoc->file.getFileNameWithoutExtension() + " " + stamp : "Recording " + stamp, ".wav");
+            punchDoc == nullptr ? "Recording " + stamp
+                                : juce::String (punchInsert ? "Take " : "Punch-in ") + punchDoc->file.getFileNameWithoutExtension() + " " + stamp,
+            ".wav");
         specs.push_back ({ file, input.first, input.count });
         activeTakes.push_back ({ -1, file });
     }
@@ -100,6 +114,11 @@ void MainComponent::startRecording()
         recorder.close();
         activeTakes.clear();
         punchDoc = nullptr;
+        punchInsert = false;
+        if (autoArmedTrack >= 0 && autoArmedTrack < (int) session.tracks.size())
+            session.tracks[(size_t) autoArmedTrack].armed = false;
+        autoArmedTrack = -1;
+        multitrackView.sessionChanged();
         showEditError ("Couldn't start recording.\n\n" + error);
         return;
     }
@@ -113,7 +132,7 @@ void MainComponent::startRecording()
         if (session.hasClips() && multitrackView.getCursor() < session.lengthSeconds())
             startMultitrackPlayback();
     }
-    else if (punchDoc != nullptr)
+    else if (punchDoc != nullptr && ! punchInsert)
     {
         // Play from 2 seconds before the selection so you can come in on time; the waveform
         // stays in view and recording stops by itself at the end of the selection.
@@ -129,7 +148,14 @@ void MainComponent::startRecording()
     else
     {
         stopPlayback();
-        recordingPanel.setFile (specs.front().file);
+        if (punchDoc != nullptr)
+            recordingPanel.setTarget (specs.front().file,
+                                      "Recording into " + punchDoc->file.getFileName() + " at "
+                                          + formatTimeShort ((double) punchDoc->cursor / punchDoc->getSampleRate(), 1),
+                                      "Press R, Space or the Record button to stop. The take goes in at the cursor (Undo takes it out).");
+        else
+            recordingPanel.setTarget (specs.front().file, {},
+                                      "Press R, Space or the Record button to stop. The take opens as a new file.");
         recordingPanel.setVisible (true);
         recordingPanel.toFront (false);
         resized();
@@ -152,8 +178,15 @@ void MainComponent::stopRecording()
     const bool overflowed = recorder.hadOverflow();
     const auto results = recorder.stop();
     recorder.close();
-    if (multitrack || punchDoc != nullptr)
+    if (multitrack || (punchDoc != nullptr && ! punchInsert))
         stopPlayback();
+
+    // A track armed only for this take is disarmed (before the take goes in, so undoing the
+    // take doesn't arm it again).
+    if (autoArmedTrack >= 0 && autoArmedTrack < (int) session.tracks.size())
+        session.tracks[(size_t) autoArmedTrack].armed = false;
+    autoArmedTrack = -1;
+    multitrackView.sessionChanged();
 
     toolbar.setRecording (false);
     recordingPanel.setVisible (false);
@@ -191,6 +224,7 @@ void MainComponent::stopRecording()
     }
     activeTakes.clear();
     punchDoc = nullptr;
+    punchInsert = false;
     updateLoopRegion();
 
     meter.reset();
@@ -225,6 +259,16 @@ void MainComponent::applyPunchIn (AudioDocument& doc, const juce::File& take)
         reader->read (&recorded, 0, recorded.getNumSamples(), 0, true, true);
         const auto conformed = edit::conform (recorded, reader->sampleRate, doc.data->numChannels, doc.getSampleRate());
 
+        if (punchInsert)
+        {
+            // Into the file at the cursor; the take is selected so it can be heard or removed at once.
+            const auto at = juce::jlimit<juce::int64> (0, doc.getNumSamples(), punchStart);
+            const auto length = (juce::int64) conformed.getNumSamples();
+            applyEdit (doc, "Record", at, 0, conformed, at, at, at + length, true);
+            waveform.repaint();
+            return;
+        }
+
         // Where the take's first sample falls in the file (the pre-roll start if the timing is unknown).
         const auto preroll = (juce::int64) (2.0 * doc.getSampleRate());
         const auto takeStart = punchTakeStart >= 0.0 ? (juce::int64) std::llround (punchTakeStart)
@@ -258,7 +302,7 @@ void MainComponent::updateRecording()
 
     // Line the takes up with what was heard: the session position playing when the first
     // sample was captured (allowing for both devices' latency).
-    if (punchDoc != nullptr && ! recordStartKnown && recorder.getFirstSampleTimeMs() > 0.0)
+    if (punchDoc != nullptr && ! punchInsert && ! recordStartKnown && recorder.getFirstSampleTimeMs() > 0.0)
     {
         if (engine.isPlaying())
         {
@@ -269,7 +313,7 @@ void MainComponent::updateRecording()
     }
 
     // Punch-in stops by itself once playback has passed the end of the selection.
-    if (punchDoc != nullptr && ! stoppingRecording
+    if (punchDoc != nullptr && ! punchInsert && ! stoppingRecording
         && (! engine.isPlaying() || engine.positionHeardAt (juce::Time::getMillisecondCounterHiRes()) >= (double) punchEnd))
     {
         stopRecording();

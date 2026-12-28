@@ -13,7 +13,14 @@ class RecordingPanel final : public juce::Component
 public:
     explicit RecordingPanel (const Recorder& r) : recorder (r) { setInterceptsMouseClicks (true, false); }
 
-    void setFile (const juce::File& f) { file = f; repaint(); }
+    // The take's file, an optional line saying where it goes, and the hint at the bottom.
+    void setTarget (const juce::File& f, const juce::String& where, const juce::String& stopHint)
+    {
+        file = f;
+        destination = where;
+        hintText = stopHint;
+        repaint();
+    }
     void refresh() { repaint(); }
 
     void paint (juce::Graphics& g) override
@@ -39,9 +46,16 @@ public:
         g.setColour (theme::textDim);
         g.setFont (theme::uiFont (14.0f));
         auto info = area.removeFromTop (22);
-        g.drawText (file.getFullPathName(), info, juce::Justification::centredLeft, true);
+        if (destination.isNotEmpty())
+        {
+            g.setColour (theme::text);
+            g.drawText (destination, info, juce::Justification::centredLeft, true);
+            g.setColour (theme::textDim);
+            info = area.removeFromTop (22);
+        }
+        g.drawText ((destination.isNotEmpty() ? "Take saved as " : "") + file.getFullPathName(), info, juce::Justification::centredLeft, true);
         auto hint = area.removeFromBottom (22);
-        g.drawText ("Press R, Space or the Record button to stop. The take opens as a new file.", hint,
+        g.drawText (hintText, hint,
                     juce::Justification::centredLeft, true);
         if (recorder.hadOverflow())
         {
@@ -79,5 +93,6 @@ public:
 private:
     const Recorder& recorder;
     juce::File file;
+    juce::String destination, hintText;
 };
 } // namespace pointwave

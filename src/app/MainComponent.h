@@ -190,7 +190,7 @@ private:
     void applyEnvelopeToAudio();
     // Recording (MainComponentRecord.cpp).
     void toggleRecording();
-    void startRecording();
+    void startRecording (bool toNewFile = false);
     void stopRecording();
     void updateRecording();
     struct ActiveTake
@@ -201,8 +201,12 @@ private:
     std::vector<ActiveTake> activeTakes;
     double recordStartSeconds = 0.0;
     bool recordStartKnown = false;
-    // Punch-in (Waveform view with a selection): the take replaces the selection.
+    // Recording into an open file (Waveform view): with a selection the take replaces it (punch-in);
+    // without one it is inserted at the cursor (punchInsert, like ocenaudio).
     std::shared_ptr<AudioDocument> punchDoc;
+    bool punchInsert = false;
+    // Multitrack: the track Record armed by itself (none were armed); disarmed again when it stops.
+    int autoArmedTrack = -1;
     juce::int64 punchStart = 0, punchEnd = 0;
     double punchTakeStart = -1.0;   // file position of the take's first sample, once known
     bool stoppingRecording = false;

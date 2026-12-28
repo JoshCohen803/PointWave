@@ -875,7 +875,7 @@ void MainComponent::updateStatus()
     }
 
     if (recorder.isRecording())
-        sections.add ((punchDoc != nullptr ? "Recording (punch-in over the selection) from " : "Recording from ") + recorder.getDeviceName());
+        sections.add (juce::String (punchDoc == nullptr ? "Recording from " : punchInsert ? "Recording into the file at the cursor from " : "Recording (punch-in over the selection) from ") + recorder.getDeviceName());
     else if (doc == nullptr)
         sections.add ("Ready");
     else if (doc->loading)
@@ -1276,6 +1276,7 @@ juce::PopupMenu MainComponent::getMenuForIndex (int menuIndex, const juce::Strin
             menu.addCommandItem (&commands, CommandIDs::transportStop);
             menu.addCommandItem (&commands, CommandIDs::transportPause);
             menu.addCommandItem (&commands, CommandIDs::transportRecord);
+            menu.addCommandItem (&commands, CommandIDs::transportRecordNewFile);
             menu.addSeparator();
             menu.addCommandItem (&commands, CommandIDs::transportRewind);
             menu.addCommandItem (&commands, CommandIDs::transportFastForward);
@@ -1369,7 +1370,7 @@ void MainComponent::getAllCommands (juce::Array<juce::CommandID>& c)
     c.add (CommandIDs::helpReportProblem);
     c.add (CommandIDs::helpShortcutCard);
     c.add (CommandIDs::helpUserGuide);
-    c.addArray ({ CommandIDs::fileCloseProject, CommandIDs::viewNextProject, CommandIDs::viewPreviousProject });
+    c.addArray ({ CommandIDs::fileCloseProject, CommandIDs::viewNextProject, CommandIDs::viewPreviousProject, CommandIDs::transportRecordNewFile });
     c.addArray ({ CommandIDs::markerAdd, CommandIDs::markerNext, CommandIDs::markerPrevious, CommandIDs::markerRename,
                   CommandIDs::markerDelete, CommandIDs::markerDeleteAll, CommandIDs::viewMarkers,
                   CommandIDs::markerAddAtSilences, CommandIDs::editSelectNextSilence,
@@ -1640,10 +1641,17 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
 
         case CommandIDs::transportRecord:
             info.setInfo (recorder.isRecording() ? "Stop Recording" : "Record",
-                          "Record from the input (Settings > Recording). In Multitrack, onto the armed tracks", "Controls", 0);
+                          "Record from the input (Settings > Recording): into the open file at the cursor (or over the selection), "
+                          "or in Multitrack onto the selected or armed tracks", "Controls", 0);
             info.addDefaultKeypress ('r', 0);
             info.setTicked (recorder.isRecording());
             info.setActive (! rendering);
+            break;
+
+        case CommandIDs::transportRecordNewFile:
+            info.setInfo ("Record to New File", "Record from the input to a new file, even with a file open", "Controls", 0);
+            info.addDefaultKeypress ('r', juce::ModifierKeys::shiftModifier);
+            info.setActive (! rendering && (recorder.isRecording() || ! multitrack));
             break;
 
         case CommandIDs::transportStop:
@@ -2082,6 +2090,7 @@ bool MainComponent::perform (const InvocationInfo& invocation)
         case CommandIDs::viewDarkTheme:         setDarkTheme (! theme::isDark()); return true;
 
         case CommandIDs::transportRecord:       toggleRecording(); return true;
+        case CommandIDs::transportRecordNewFile: if (recorder.isRecording()) stopRecording(); else startRecording (true); return true;
         case CommandIDs::transportPlayStop:     togglePlay(); return true;
         case CommandIDs::transportStop:         stopPlayback(); return true;
         case CommandIDs::transportRewind:       jumpBy (-jumpSeconds); return true;

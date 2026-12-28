@@ -23,7 +23,7 @@ inline juce::File writeUserGuide (juce::ApplicationCommandManager& commands, con
         { "multitrackSend", CommandIDs::multitrackSend }, { "fileExportMixdown", CommandIDs::fileExportMixdown },
         { "transportPlayStop", CommandIDs::transportPlayStop }, { "transportPause", CommandIDs::transportPause },
         { "transportGoToStart", CommandIDs::transportGoToStart }, { "transportGoToEnd", CommandIDs::transportGoToEnd },
-        { "transportLoop", CommandIDs::transportLoop }, { "transportRecord", CommandIDs::transportRecord },
+        { "transportLoop", CommandIDs::transportLoop }, { "transportRecord", CommandIDs::transportRecord }, { "transportRecordNewFile", CommandIDs::transportRecordNewFile },
         { "clipSplit", CommandIDs::clipSplit }, { "clipProperties", CommandIDs::clipProperties },
         { "clipTrimStartToCursor", CommandIDs::clipTrimStartToCursor }, { "clipTrimEndToCursor", CommandIDs::clipTrimEndToCursor },
         { "navNextEdge", CommandIDs::navNextEdge },
@@ -76,7 +76,7 @@ inline juce::File writeUserGuide (juce::ApplicationCommandManager& commands, con
 <h2>4. Record</h2>
 <ul>
 <li>Choose the microphone or input once in <b>Settings &gt; Recording</b> (Check input shows its level).</li>
-<li>Press {transportRecord} or the red button to record; press it again (or {transportPlayStop}) to stop. In Waveform view the take opens as a new file. Takes are also kept in Documents\PointWave Recordings.</li>
+<li>Press {transportRecord} or the red button to record; press it again (or {transportPlayStop}) to stop. In Waveform view it records into the open file at the cursor ({transportRecordNewFile} records to a new file instead). Takes are also kept in Documents\PointWave Recordings.</li>
 <li><b>Punch-in:</b> select the part to replace and press {transportRecord}. It plays from 2 seconds before, records over the selection and stops by itself at its end. {editUndo} brings the old audio back.</li>
 <li>In Multitrack, click a track's <b>R</b> button to arm it (right-click R to choose its input). Every armed track records at once while the other tracks play.</li>
 <li>There is no monitoring: you don't hear the input through PointWave.</li>

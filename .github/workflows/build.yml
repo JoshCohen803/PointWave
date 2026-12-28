@@ -31,3 +31,5 @@ jobs:
         run: build/PointWaveTests_artefacts/Release/PointWaveTests.exe markers
       - name: Check opening odd and damaged files (ADPCM, A-law, MPEG in WAV, unfinished WAVs, AAC)
         run: build/PointWaveTests_artefacts/Release/PointWaveTests.exe open
+      - name: Check parallel MP3 encoding (no seams between the pieces)
+        run: build/PointWaveTests_artefacts/Release/PointWaveTests.exe mp3

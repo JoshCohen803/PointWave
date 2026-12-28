@@ -62,6 +62,7 @@ public:
         };
 
         setupEditor (name, request.defaultName);
+        name.onTextChange = [this] { repaint (folderLine); };
         setupEditor (title, settings.scot.title.isNotEmpty() ? settings.scot.title : request.defaultName);
         title.setInputRestrictions (ScotInfo::maxTitle);
         setupEditor (artist, settings.scot.artist);
@@ -237,7 +238,15 @@ public:
 
         g.setColour (theme::textDim);
         g.setFont (theme::uiFont (13.0f));
-        g.drawText ("Folder: " + request.folder.getFullPathName(), folderLine, juce::Justification::centredLeft, true);
+        const auto free = cachedFreeTarget();
+        auto folderText = "Folder: " + request.folder.getFullPathName();
+        if (free != target())
+        {
+            folderText = "Already there, so it saves as " + free.getFileName() + juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  "))
+                         + folderText;
+            g.setColour (theme::infoGlyph);
+        }
+        g.drawText (folderText, folderLine, juce::Justification::centredLeft, true);
 
         if (isWo())
         {
@@ -650,8 +659,7 @@ private:
     {
         chooser = std::make_unique<juce::FileChooser> ("Render to", target(), "*" + settings.extension());
         juce::Component::SafePointer<RenderDialog> safe (this);
-        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
-                                  | juce::FileBrowserComponent::warnAboutOverwriting,
+        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
                               [safe] (const juce::FileChooser& fc)
         {
             auto* self = safe.getComponent();
@@ -714,50 +722,36 @@ private:
         if (isWo() && ! readTags())
             return;
 
-        const auto file = target();
-        if (settings.splitAtMarkers && hasMarkers())
-        {
-            const auto parts = splitRender (request.markers, request.sourceLength, file);
-            const auto existing = std::count_if (parts.begin(), parts.end(), [] (const RenderPart& p) { return p.file.exists(); });
-            if (existing == 0)
-            {
-                finish (file);
-                return;
-            }
-            juce::Component::SafePointer<RenderDialog> safe (this);
-            juce::NativeMessageBox::showForOptionsAsync (juce::MessageBoxOptions()
-                                              .withIconType (juce::MessageBoxIconType::QuestionIcon)
-                                              .withTitle ("Render")
-                                              .withMessage (juce::String ((int) existing) + " of the " + juce::String ((int) parts.size())
-                                                            + " files already exist (" + parts.front().file.getFileName() + "...). Replace them?")
-                                              .withButton ("Replace", 1)
-                                              .withButton ("Cancel", 0)
-                                              .withAssociatedComponent (this),
-                                          [safe, file] (int result)
-            {
-                if (auto* self = safe.getComponent(); self != nullptr && result == 1)
-                    self->finish (file);
-            });
-            return;
-        }
-        if (! file.exists())
-        {
-            finish (file);
-            return;
-        }
+        // Nothing is ever replaced: an existing name gets -001, -002... (like Reaper).
+        finish (freeTarget());
+    }
 
-        juce::Component::SafePointer<RenderDialog> safe (this);
-        juce::NativeMessageBox::showForOptionsAsync (juce::MessageBoxOptions()
-                                          .withIconType (juce::MessageBoxIconType::QuestionIcon)
-                                          .withTitle ("Render")
-                                          .withMessage (file.getFileName() + " already exists. Replace it?")
-                                          .withButton ("Replace", 1)
-                                          .withButton ("Cancel", 0)
-                                          .withAssociatedComponent (this),
-                                      [safe, file] (int result)
+    // freeTarget() for the folder line, looked up again only when the name or format changes or
+    // a couple of seconds have passed (the folder may be on a slow network share).
+    juce::File cachedFreeTarget() const
+    {
+        const auto key = target().getFullPathName() + (settings.splitAtMarkers ? "|split" : "");
+        const auto now = juce::Time::getMillisecondCounter();
+        if (key != freeKey || now - freeCheckedAt > 2000)
         {
-            if (auto* self = safe.getComponent(); self != nullptr && result == 1)
-                self->finish (file);
+            freeKey = key;
+            freeCheckedAt = now;
+            freeCached = freeTarget();
+        }
+        return freeCached;
+    }
+
+    // The file the render will write: target(), or the first free "-001", "-002"... after it.
+    // Split renders are numbered as a set, so no part of the new set overwrites an old one.
+    juce::File freeTarget() const
+    {
+        const auto file = target();
+        if (! (settings.splitAtMarkers && hasMarkers()))
+            return freeRenderName (file);
+        return freeRenderName (file, [this] (const juce::File& f)
+        {
+            const auto parts = splitRender (request.markers, request.sourceLength, f);
+            return std::any_of (parts.begin(), parts.end(), [] (const RenderPart& p) { return p.file.exists(); });
         });
     }
 
@@ -789,6 +783,9 @@ private:
     juce::TextEditor name, title, artist, startDate, endDate;
     juce::TextButton browse { "Browse..." }, cancel { "Cancel" }, renderButton { "Render" };
     std::unique_ptr<juce::FileChooser> chooser;
+    mutable juce::String freeKey;
+    mutable juce::uint32 freeCheckedAt = 0;
+    mutable juce::File freeCached;
     juce::Rectangle<int> presetLabel, loudnessLabel, formatLabel, qualityLabel, rateLabel, nameLabel, folderLine, noteLine,
                          woHeading, titleLabel, artistLabel, datesLabel, datesTo, datesNote, splitLabel;
     juce::ToggleButton split;

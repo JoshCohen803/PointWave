@@ -21,6 +21,7 @@ int runEnvelopeTests();
 int runRenderTests();
 int runMarkerTests();
 int runOpenTests();
+int runMp3Tests();
 
 int main (int argc, char* argv[])
 {
@@ -36,6 +37,8 @@ int main (int argc, char* argv[])
         return runMarkerTests() == 0 ? 0 : 1;
     if (argc >= 2 && juce::String (argv[1]) == "open")
         return runOpenTests() == 0 ? 0 : 1;
+    if (argc >= 2 && juce::String (argv[1]) == "mp3")
+        return runMp3Tests() == 0 ? 0 : 1;
 
     // bench <file>: time opening a file the way the app does (decode + peaks), then loudness.
     if (argc >= 3 && juce::String (argv[1]) == "bench")

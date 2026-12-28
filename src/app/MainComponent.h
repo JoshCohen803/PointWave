@@ -212,7 +212,7 @@ private:
     void renderPresetsChanged (const std::vector<RenderPreset>&);
     void showKeyboardShortcuts();
     void saveKeyMappings();
-    void startRender (RenderSettings settings, juce::File target, RenderDialog* dialog);
+    void startRender (RenderSettings settings, juce::File target, RenderDialog* window);
     bool rendering = false;
     RenderProgress renderSteps;                       // read by the Render window and the status bar
     std::atomic<bool> renderCancelled { false };

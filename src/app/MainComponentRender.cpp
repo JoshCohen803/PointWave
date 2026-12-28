@@ -137,7 +137,7 @@ void MainComponent::showRenderDialog (int presetIndex)
     });
 }
 
-void MainComponent::startRender (RenderSettings settings, juce::File target, RenderDialog* dialog)
+void MainComponent::startRender (RenderSettings settings, juce::File target, RenderDialog* window)
 {
     std::shared_ptr<const MixSnapshot> mix;
     std::shared_ptr<const AudioData> data;
@@ -157,8 +157,8 @@ void MainComponent::startRender (RenderSettings settings, juce::File target, Ren
     }
     if (mix == nullptr && data == nullptr)
     {
-        if (dialog != nullptr)
-            dialog->showResult (false, "Nothing to render", "The file or project is no longer open.", {});
+        if (window != nullptr)
+            window->showResult (false, "Nothing to render", "The file or project is no longer open.", {});
         return;
     }
 
@@ -167,21 +167,17 @@ void MainComponent::startRender (RenderSettings settings, juce::File target, Ren
     renderName = target.getFileName();
     commands.commandStatusChanged();
 
-    // Share the progress bar between mixing and writing by how long each usually takes, so the
-    // time left is honest; and make a first guess at the time from the length.
+    // A first guess at the time from the length and settings, until the real speed is measured.
     const double hours = (mix != nullptr ? (double) mix->numSamples / mix->sampleRate : data->getLengthSeconds()) / 3600.0;
-    const float mixCost = mix != nullptr ? renderMixCost : 0.0f;
-    const float fileCost = renderFileCost (settings);
-    const float mixShare = mixCost / (mixCost + fileCost);
-    renderSteps.begin (0.0f, mixShare);
+    renderSteps.begin (0.0f, 1.0f);
     renderSteps.part = 0;
     renderSteps.parts = 0;
 
-    renderDialog = dialog;
-    if (dialog != nullptr)
+    renderDialog = window;
+    if (window != nullptr)
     {
         juce::Component::SafePointer<MainComponent> safeCancel (this);
-        dialog->showProgress (target.getFileName(), renderSteps, hours * (mixCost + fileCost), [safeCancel]
+        window->showProgress (target.getFileName(), renderSteps, renderEstimateSeconds (settings, hours, mix != nullptr), [safeCancel]
         {
             if (auto* self = safeCancel.getComponent())
                 self->renderCancelled = true;
@@ -193,44 +189,35 @@ void MainComponent::startRender (RenderSettings settings, juce::File target, Ren
     auto* userCancel = &renderCancelled;
     auto* progress = &renderSteps;
 
-    loader.addJob ([safeThis, mix, data, envelope, markers, settings, target, cancelFlag, userCancel, progress, mixShare]
+    loader.addJob ([safeThis, mix, data, envelope, markers, settings, target, cancelFlag, userCancel, progress]
     {
         auto cancelled = [cancelFlag, userCancel] { return cancelFlag->load() || userCancel->load(); };
         juce::String error;
         juce::StringArray written;
         try
         {
-            std::shared_ptr<const AudioData> audio = data;
-            if (mix != nullptr)
-                audio = renderSnapshot (*mix, *progress, cancelled);
-            else if (envelope != nullptr)
-                audio = applyEnvelope (*data, *envelope);
+            // Read in pieces as it is written: the mix is mixed on the fly, the envelope applied
+            // on the way, so nothing is copied unless the loudness or rate needs it.
+            const auto source = mix != nullptr ? RenderSource::fromMix (mix) : RenderSource::fromData (data, envelope);
 
-            if (audio == nullptr)
-                error = "Cancelled";
-            else if (settings.splitAtMarkers && ! markers.isEmpty())
+            if (settings.splitAtMarkers && ! markers.isEmpty())
             {
                 // One file per part. Each gets the loudness (and the WO title) on its own.
-                const auto parts = splitRender (markers, audio->numSamples, target);
+                const auto parts = splitRender (markers, source.numSamples, target);
                 progress->parts = (int) parts.size();
                 for (size_t i = 0; i < parts.size() && ! cancelled(); ++i)
                 {
                     const auto& part = parts[i];
                     progress->part = (int) i + 1;
-                    // Each part's share of the writing, by its length.
-                    const float before = (float) part.start / (float) juce::jmax<juce::int64> (1, audio->numSamples);
-                    const float length = (float) (part.end - part.start) / (float) juce::jmax<juce::int64> (1, audio->numSamples);
-                    progress->begin (mixShare + (1.0f - mixShare) * before, (1.0f - mixShare) * length);
+                    // Each part's share of the bar, by its length.
+                    const float before = (float) part.start / (float) juce::jmax<juce::int64> (1, source.numSamples);
+                    const float length = (float) (part.end - part.start) / (float) juce::jmax<juce::int64> (1, source.numSamples);
+                    progress->begin (before, length);
 
-                    AudioData piece;
-                    piece.buffer = edit::copyRange (*audio, part.start, part.end - part.start);
-                    piece.sampleRate = audio->sampleRate;
-                    piece.numChannels = audio->numChannels;
-                    piece.numSamples = piece.buffer.getNumSamples();
                     auto partSettings = settings;
                     if (partSettings.format == RenderSettings::Format::woAutomation)
                         partSettings.scot.title = part.title.substring (0, ScotInfo::maxTitle);
-                    error = renderToFile (piece, partSettings, part.file, *progress, cancelled);
+                    error = renderToFile (source.range (part.start, part.end - part.start), partSettings, part.file, *progress, cancelled);
                     if (error.isNotEmpty())
                     {
                         error = part.file.getFileName() + ": " + error;
@@ -241,8 +228,8 @@ void MainComponent::startRender (RenderSettings settings, juce::File target, Ren
             }
             else
             {
-                progress->begin (mixShare, 1.0f - mixShare);
-                error = renderToFile (*audio, settings, target, *progress, cancelled);
+                progress->begin (0.0f, 1.0f);
+                error = renderToFile (source, settings, target, *progress, cancelled);
             }
         }
         catch (const std::bad_alloc&)

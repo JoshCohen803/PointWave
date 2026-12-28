@@ -3,6 +3,7 @@
 #include "audio/AudioData.h"
 #include "audio/ScotChunk.h"
 #include "multitrack/Session.h"
+#include "audio/RenderSource.h"
 
 namespace pointwave
 {
@@ -31,15 +32,20 @@ struct RenderSettings
 };
 
 // Rough seconds per hour of audio for each step (one-hour file on a 2026 desktop, PointWaveTests bench):
-// mixing about 2, levelling to a loudness about 11, writing WAV about 1, FLAC about 5, MP3 about 84.
-// Used to share out the progress bar so the time left stays honest.
+// levelling to a loudness about 11, writing WAV about 1, FLAC about 5, MP3 (LAME) about 52 on one core,
+// shared across the cores. Used to share out the progress bar and for the first time estimate.
+inline float renderCores() { return (float) juce::jlimit (1, 16, juce::SystemStats::getNumCpus()); }
 inline float renderWriteCost (const RenderSettings& s)
 {
-    return s.format == RenderSettings::Format::mp3 ? 84.0f : s.format == RenderSettings::Format::flac ? 5.0f : 1.0f;
+    return s.format == RenderSettings::Format::mp3 ? 1.0f + 52.0f / renderCores() : s.format == RenderSettings::Format::flac ? 5.0f : 1.0f;
 }
-inline float renderFileCost (const RenderSettings& s) { return renderWriteCost (s) + (s.loudness < 0.0f ? 11.0f : 0.0f); }
-inline float renderLevelShare (const RenderSettings& s) { return 11.0f / (11.0f + renderWriteCost (s)); }
-constexpr float renderMixCost = 2.0f;
+constexpr float renderLevelCost = 11.0f;
+// The first guess at a render's time, before it can be measured.
+inline double renderEstimateSeconds (const RenderSettings& s, double hours, bool mix)
+{
+    const bool held = s.loudness < 0.0f || s.format == RenderSettings::Format::woAutomation;
+    return hours * (renderWriteCost (s) + (held ? 1.0f + (s.loudness < 0.0f ? renderLevelCost : 0.0f) : 0.0f) + (mix ? 1.0f : 0.0f));
+}
 
 // Progress through a render made of steps (mix, level, encode...), for the time-left estimate.
 // Each step reports 0..1 in `step`; the step covers [base, base + span] of the whole.
@@ -69,6 +75,10 @@ juce::String renderToFile (const AudioData& audio, const RenderSettings&, const 
 // The same, reporting through the step of the whole render it was given (progress.begin).
 juce::String renderToFile (const AudioData& audio, const RenderSettings&, const juce::File& target,
                            RenderProgress& progress, const std::function<bool()>& shouldCancel);
+// The same from a source read in pieces (see RenderSource): streamed into the file when there is
+// no loudness target, rate change or WO tagging, so a long mix needs no memory of its own.
+juce::String renderToFile (const RenderSource& source, const RenderSettings&, const juce::File& target,
+                           RenderProgress& progress, const std::function<bool()>& shouldCancel);
 
 // One file of a render split at markers: samples [start, end) of the source.
 struct RenderPart
@@ -82,4 +92,12 @@ struct RenderPart
 // start), then from each marker to the next. Files are "<name> 01", "<name> 02 - <marker name>"...
 // in the target's folder, with its extension.
 std::vector<RenderPart> splitRender (const MarkerList& markers, juce::int64 length, const juce::File& target);
+
+// "Report.mp3" with "-001", "-002"... added (n = 0 gives the target itself). A name that already
+// ends in "-NNN" is renumbered rather than numbered twice.
+juce::File numberedRenderName (const juce::File& target, int n);
+
+// Renders never overwrite (like Reaper): the target if it's free, else the first free
+// "<name>-001", "<name>-002"... taken() says whether a name is in use (default: the file exists).
+juce::File freeRenderName (const juce::File& target, const std::function<bool (const juce::File&)>& taken = {});
 } // namespace pointwave

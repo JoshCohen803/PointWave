@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.24)
 # The ONE version number for PointWave. The app, the installer and the git
 # tag (vX.Y.Z) all come from this. See RELEASING.md.
 # ---------------------------------------------------------------------------
-project(PointWave VERSION 6.28.0 LANGUAGES C CXX)
+project(PointWave VERSION 6.29.0 LANGUAGES C CXX)
 
 # GitHub "owner/repo" the in-app updater checks for new releases.
 set(POINTWAVE_GITHUB_REPO "JoshCohen803/PointWave")
@@ -26,6 +26,15 @@ FetchContent_Declare(JUCE
     URL_HASH SHA256=3c05d36036cd218d4102183e202175a73560b97b083ae3b31a39e02ea012d4d9
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_MakeAvailable(JUCE)
+
+# LAME, the MP3 encoder (LGPL; third_party/lame/README.PointWave.md). Built as a static library.
+file(GLOB LAME_SOURCES CONFIGURE_DEPENDS third_party/lame/libmp3lame/*.c third_party/lame/libmp3lame/vector/*.c)
+add_library(mp3lame STATIC ${LAME_SOURCES})
+target_include_directories(mp3lame PUBLIC third_party/lame/include PRIVATE third_party/lame third_party/lame/libmp3lame)
+target_compile_definitions(mp3lame PRIVATE HAVE_CONFIG_H _CRT_SECURE_NO_WARNINGS MIN_ARCH_SSE)
+if(MSVC)
+    target_compile_options(mp3lame PRIVATE /W0 /O2 /fp:fast)
+endif()
 
 # --- App ---------------------------------------------------------------------
 juce_add_gui_app(PointWave
@@ -73,6 +82,7 @@ target_sources(PointWave PRIVATE
     src/ui/MultitrackView.cpp
     src/platform/NativeWindow.cpp
     src/platform/Mp3Encoder.cpp
+    src/audio/Mp3Lame.cpp
     src/audio/Render.cpp
     src/audio/ScotChunk.cpp
     src/audio/Recorder.cpp
@@ -96,6 +106,7 @@ target_compile_definitions(PointWave PRIVATE
 
 target_link_libraries(PointWave
     PRIVATE
+        mp3lame
         juce::juce_gui_extra
         juce::juce_audio_utils
         juce::juce_cryptography
@@ -132,8 +143,8 @@ endif()
 
 # --- Command-line checks -------------------------------------------------------
 juce_add_console_app(PointWaveTests PRODUCT_NAME "PointWaveTests")
-target_sources(PointWaveTests PRIVATE tests/AnalyzeTool.cpp tests/EffectsTest.cpp tests/MultitrackTest.cpp tests/StretchTest.cpp tests/EnvelopeTest.cpp tests/RenderTest.cpp tests/MarkerTest.cpp tests/OpenTest.cpp
-                                      src/audio/Render.cpp src/audio/ScotChunk.cpp src/platform/Mp3Encoder.cpp
+target_sources(PointWaveTests PRIVATE tests/AnalyzeTool.cpp tests/EffectsTest.cpp tests/MultitrackTest.cpp tests/StretchTest.cpp tests/EnvelopeTest.cpp tests/RenderTest.cpp tests/MarkerTest.cpp tests/OpenTest.cpp tests/Mp3Test.cpp
+                                      src/audio/Render.cpp src/audio/ScotChunk.cpp src/platform/Mp3Encoder.cpp src/audio/Mp3Lame.cpp
                                       src/audio/TimeStretcher.cpp src/analysis/Loudness.cpp
                                       src/audio/AudioData.cpp src/audio/WavFallback.cpp src/platform/WindowsDecoder.cpp src/multitrack/Session.cpp
                                       src/multitrack/SessionFile.cpp src/audio/AudioWriter.cpp src/edit/EditOps.cpp src/edit/Envelope.cpp
@@ -141,4 +152,4 @@ target_sources(PointWaveTests PRIVATE tests/AnalyzeTool.cpp tests/EffectsTest.cp
 target_include_directories(PointWaveTests PRIVATE src ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(PointWaveTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_MP3AUDIOFORMAT=1
                            POINTWAVE_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
-target_link_libraries(PointWaveTests PRIVATE juce::juce_audio_formats juce::juce_dsp PUBLIC juce::juce_recommended_config_flags)
+target_link_libraries(PointWaveTests PRIVATE mp3lame juce::juce_audio_formats juce::juce_dsp PUBLIC juce::juce_recommended_config_flags)

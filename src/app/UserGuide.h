@@ -88,6 +88,7 @@ inline juce::File writeUserGuide (juce::ApplicationCommandManager& commands, con
 <li><b>WO Automation</b> writes the WAV that WideOrbit imports, with a title, artist and play dates.</li>
 <li><b>Presets</b>: set it up once and click Save as Preset. Presets are listed in Render and under File &gt; Render Preset, and can have their own key.</li>
 <li>Tick "One file per part, split at the markers" to render a long show as one file per part.</li>
+<li>Render never replaces an old file: if the name is already there, the new one is saved as <i>name</i>-001, then -002 and so on, so every year's version is kept.</li>
 </ul>
 
 <h2>6. Multitrack</h2>

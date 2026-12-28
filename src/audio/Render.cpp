@@ -2,6 +2,8 @@
 #include "audio/AudioWriter.h"
 #include "edit/EditOps.h"
 #include "platform/Mp3Encoder.h"
+#include "audio/Mp3Lame.h"
+#include <thread>
 #include "effects/Effect.h"
 
 namespace pointwave
@@ -88,65 +90,130 @@ juce::String renderToFile (const AudioData& audio, const RenderSettings& setting
 juce::String renderToFile (const AudioData& audio, const RenderSettings& settings, const juce::File& target,
                            RenderProgress& progress, const std::function<bool()>& shouldCancel)
 {
-    // This call's share of the whole render: levelling takes part of it, writing the rest.
+    // Not owned: the caller keeps `audio` alive for the call.
+    const std::shared_ptr<const AudioData> borrowed (std::shared_ptr<const AudioData>(), &audio);
+    return renderToFile (RenderSource::fromData (borrowed), settings, target, progress, shouldCancel);
+}
+
+namespace
+{
+// Reads a whole source into one buffer, in parallel slices (mixing a session is the slow part).
+std::shared_ptr<AudioData> readAll (const RenderSource& source, RenderProgress& progress, const std::function<bool()>& shouldCancel)
+{
+    if (source.numSamples > std::numeric_limits<int>::max())
+        throw std::bad_alloc();
+    auto out = std::make_shared<AudioData>();
+    out->sampleRate = source.sampleRate;
+    out->numChannels = source.numChannels;
+    out->numSamples = source.numSamples;
+    out->buffer.setSize (source.numChannels, (int) source.numSamples);
+
+    const int threads = (int) juce::jlimit (1u, 16u, std::thread::hardware_concurrency());
+    const auto slice = (source.numSamples + threads - 1) / threads;
+    std::atomic<juce::int64> done { 0 };
+    std::atomic<bool> cancelled { false };
+    std::vector<std::thread> workers;
+    for (int t = 0; t < threads; ++t)
+        workers.emplace_back ([&, t]
+        {
+            constexpr int chunk = 1 << 15;
+            std::vector<float*> channels ((size_t) source.numChannels);
+            const auto end = juce::jmin (source.numSamples, (t + 1) * slice);
+            for (auto pos = t * slice; pos < end && ! cancelled; pos += chunk)
+            {
+                const int n = (int) juce::jmin<juce::int64> (chunk, end - pos);
+                for (int ch = 0; ch < source.numChannels; ++ch)
+                    channels[(size_t) ch] = out->buffer.getWritePointer (ch, (int) pos);
+                source.read (pos, n, channels.data());
+                done += n;
+            }
+        });
+    while (done.load() < source.numSamples && ! cancelled)
+    {
+        if (shouldCancel())
+            cancelled = true;
+        progress.step.store ((float) done.load() / (float) source.numSamples);
+        juce::Thread::sleep (30);
+    }
+    for (auto& w : workers)
+        w.join();
+    return cancelled ? nullptr : out;
+}
+} // namespace
+
+juce::String renderToFile (const RenderSource& input, const RenderSettings& settings, const juce::File& target,
+                           RenderProgress& progress, const std::function<bool()>& shouldCancel)
+{
+    if (! input.isValid())
+        return "Nothing to render";
+
+    // This call's share of the whole render, divided between its steps by how long each takes.
     const float base = progress.base.load(), span = progress.span.load();
-    // Levelling's share of this step (set from timings on a one-hour file, see bench).
-    const float levelShare = renderLevelShare (settings);
-    double rate = settings.sampleRate > 0.0 ? settings.sampleRate : audio.sampleRate;
+
+    double rate = settings.sampleRate > 0.0 ? settings.sampleRate : input.sampleRate;
     if (settings.format == RenderSettings::Format::mp3 && ! platform::mp3SupportsRate (rate))
         rate = 44100.0;
     const bool wo = settings.format == RenderSettings::Format::woAutomation;
     if (wo)
         rate = 44100.0;
+    const int channels = wo ? 2 : settings.format == RenderSettings::Format::mp3 ? juce::jmin (2, input.numChannels) : input.numChannels;
+    const bool convert = rate != input.sampleRate || channels != input.numChannels;
+    const bool level = settings.loudness < 0.0f;
 
-    // Convert the rate if needed (MP3 also takes at most two channels).
-    const AudioData* source = &audio;
-    AudioData converted;
-    const int channels = wo ? 2 : settings.format == RenderSettings::Format::mp3 ? juce::jmin (2, audio.numChannels) : audio.numChannels;
-    if (rate != audio.sampleRate || channels != audio.numChannels)
+    // Streamed straight into the file when nothing needs all of it at once (the usual case:
+    // same rate, level as it is), so even a long mix needs no memory of its own. Otherwise it is
+    // read into one buffer, converted, and levelled in place.
+    RenderSource source = input;
+    std::shared_ptr<AudioData> held;
+    if (convert || level || wo)
     {
-        converted.buffer = edit::conform (audio.buffer, audio.sampleRate, channels, rate);
-        converted.sampleRate = rate;
-        converted.numChannels = channels;
-        converted.numSamples = converted.buffer.getNumSamples();
-        source = &converted;
-    }
+        const auto readCost = 1.0f, levelCost = level ? renderLevelCost : 0.0f, writeCost = renderWriteCost (settings);
+        const auto total = readCost + levelCost + writeCost;
+        progress.begin (base, span * readCost / total);
+        held = readAll (input, progress, shouldCancel);
+        if (held == nullptr)
+            return "Cancelled";
 
-    // Loudness: normalise to the target, with true peaks under -1 dBTP.
-    AudioData levelled;
-    if (settings.loudness < 0.0f)
-    {
-        progress.begin (base, span * levelShare);
-        levelled.buffer = source->buffer;
-        levelled.sampleRate = source->sampleRate;
-        levelled.numChannels = source->numChannels;
-        levelled.numSamples = source->numSamples;
-        for (auto& effect : builtInEffects())
-            if (effect != nullptr && effect->getId() == "loudnessNormalize") // nullptr = menu separator
-            {
-                juce::String error;
-                const ParamValues values { { "target", settings.loudness }, { "ceiling", -1.0f }, { "limit", 0.0f } };
-                if (! effect->process (levelled.buffer, levelled.sampleRate, values,
-                                       [&] (float p) { progress.step.store (p); return ! shouldCancel(); }, error))
-                    return error.isNotEmpty() ? "Loudness: " + error : juce::String ("Cancelled");
-            }
-        source = &levelled;
+        if (convert)
+        {
+            held->buffer = edit::conform (held->buffer, held->sampleRate, channels, rate);
+            held->sampleRate = rate;
+            held->numChannels = channels;
+            held->numSamples = held->buffer.getNumSamples();
+        }
+
+        if (level)
+        {
+            // Normalise to the target with true peaks under -1 dBTP.
+            progress.begin (base + span * readCost / total, span * levelCost / total);
+            for (auto& effect : builtInEffects())
+                if (effect != nullptr && effect->getId() == "loudnessNormalize") // nullptr = menu separator
+                {
+                    juce::String error;
+                    const ParamValues values { { "target", settings.loudness }, { "ceiling", -1.0f }, { "limit", 0.0f } };
+                    if (! effect->process (held->buffer, held->sampleRate, values,
+                                           [&] (float p) { progress.step.store (p); return ! shouldCancel(); }, error))
+                        return error.isNotEmpty() ? "Loudness: " + error : juce::String ("Cancelled");
+                }
+        }
+        progress.begin (base + span * (readCost + levelCost) / total, span * writeCost / total);
+        source = RenderSource::fromData (held);
     }
-    if (settings.loudness < 0.0f)
-        progress.begin (base + span * levelShare, span * (1.0f - levelShare));
     else
+    {
         progress.begin (base, span);
+    }
 
     if (settings.format == RenderSettings::Format::mp3)
-        return platform::writeMp3 (*source, target, settings.mp3Kbps, progress.step, shouldCancel);
+        return encodeMp3 (source, settings.mp3Kbps, target, progress.step, shouldCancel);
     if (wo)
-        return writeWoAutomationWav (*source, settings.scot, target, progress.step, shouldCancel);
+        return writeWoAutomationWav (*held, settings.scot, target, progress.step, shouldCancel);
 
     SaveOptions options;
     options.bitsPerSample = settings.format == RenderSettings::Format::flac ? juce::jmin (24, settings.bitsPerSample)
                                                                            : settings.bitsPerSample;
     options.dither = options.bitsPerSample == 16;
-    return saveAudioFile (*source, target, options, progress.step, shouldCancel);
+    return saveAudioFile (source, target, options, progress.step, shouldCancel);
 }
 } // namespace pointwave
 
@@ -181,5 +248,28 @@ std::vector<RenderPart> splitRender (const MarkerList& markers, juce::int64 leng
         parts.push_back (p);
     }
     return parts;
+}
+
+juce::File numberedRenderName (const juce::File& target, int n)
+{
+    if (n <= 0)
+        return target;
+    auto base = target.getFileNameWithoutExtension();
+    // "Report-001" already numbered: count on from the same base, not "Report-001-001".
+    if (base.length() > 4 && base[base.length() - 4] == '-' && base.getLastCharacters (3).containsOnly ("0123456789"))
+        base = base.dropLastCharacters (4);
+    return target.getSiblingFile (base + "-" + juce::String (n).paddedLeft ('0', 3) + target.getFileExtension());
+}
+
+juce::File freeRenderName (const juce::File& target, const std::function<bool (const juce::File&)>& taken)
+{
+    const std::function<bool (const juce::File&)> isTaken = taken ? taken : std::function<bool (const juce::File&)> ([] (const juce::File& f) { return f.exists(); });
+    if (! isTaken (target))
+        return target;
+    // Like Reaper: never overwrite, use the first free -001, -002...
+    for (int n = 1; n < 100000; ++n)
+        if (const auto f = numberedRenderName (target, n); ! isTaken (f))
+            return f;
+    return target;
 }
 } // namespace pointwave

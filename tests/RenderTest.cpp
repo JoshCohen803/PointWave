@@ -186,6 +186,39 @@ int runRenderTests()
                "multitrack render follows the mix (half volume -> peak 0.25)");
     }
 
+    {
+        // Renders never overwrite: Report.mp3, then Report-001.mp3, Report-002.mp3 (like Reaper).
+        const auto names = dir.getChildFile ("names");
+        names.createDirectory();
+        const auto report = names.getChildFile ("Recruiting Report 12-28.mp3");
+        check (freeRenderName (report) == report, "a free name is used as it is");
+        report.replaceWithText ("x");
+        const auto first = freeRenderName (report);
+        check (first.getFileName() == "Recruiting Report 12-28-001.mp3", "an existing file gets -001 (" + first.getFileName() + ")");
+        first.replaceWithText ("x");
+        check (freeRenderName (report).getFileName() == "Recruiting Report 12-28-002.mp3", "then -002");
+        check (freeRenderName (first).getFileName() == "Recruiting Report 12-28-002.mp3",
+               "a name ending in -001 counts on to -002, not -001-001");
+        check (freeRenderName (report.withFileExtension ("wav")) == report.withFileExtension ("wav"),
+               "another format's file doesn't count");
+        check (freeRenderName (names.getChildFile ("Promo-2026.mp3")).getFileName() == "Promo-2026.mp3",
+               "a name ending in a year is left alone");
+
+        // A split render is numbered as a set: any existing part moves the whole set on.
+        MarkerList markers;
+        markers.items.push_back ({ 48000, "B" });
+        const auto show = names.getChildFile ("Show.wav");
+        const auto taken = [&] (const juce::File& f)
+        {
+            const auto parts = splitRender (markers, 96000, f);
+            return std::any_of (parts.begin(), parts.end(), [] (const RenderPart& p) { return p.file.exists(); });
+        };
+        splitRender (markers, 96000, show)[1].file.replaceWithText ("x");
+        const auto set = freeRenderName (show, taken);
+        check (set.getFileName() == "Show-001.wav" && splitRender (markers, 96000, set)[0].file.getFileName() == "Show-001 01.wav",
+               "a split render with a part already there becomes Show-001 01, Show-001 02... (" + set.getFileName() + ")");
+    }
+
     dir.deleteRecursively();
     std::cout << (failures == 0 ? "all render checks passed\n" : "SOME RENDER CHECKS FAILED\n");
     return failures;

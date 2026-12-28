@@ -2,7 +2,15 @@
 
 namespace pointwave
 {
-juce::String saveAudioFile (const AudioData& data, const juce::File& target, const SaveOptions& options,
+juce::String saveAudioFile (const AudioData& audio, const juce::File& target, const SaveOptions& options,
+                            std::atomic<float>& progress, const std::function<bool()>& shouldCancel)
+{
+    // Not owned: the caller keeps `audio` alive for the call.
+    const std::shared_ptr<const AudioData> borrowed (std::shared_ptr<const AudioData>(), &audio);
+    return saveAudioFile (RenderSource::fromData (borrowed), target, options, progress, shouldCancel);
+}
+
+juce::String saveAudioFile (const RenderSource& data, const juce::File& target, const SaveOptions& options,
                             std::atomic<float>& progress, const std::function<bool()>& shouldCancel)
 {
     std::unique_ptr<juce::AudioFormat> format;
@@ -62,9 +70,9 @@ juce::String saveAudioFile (const AudioData& data, const juce::File& target, con
             }
 
             const auto n = (int) juce::jmin<juce::int64> (chunk, data.numSamples - pos);
+            data.read (pos, n, block.getArrayOfWritePointers());
             for (int ch = 0; ch < data.numChannels; ++ch)
             {
-                block.copyFrom (ch, 0, data.buffer, ch, (int) pos, n);
                 if (dither)
                 {
                     // TPDF dither: two uniform randoms, +-1 LSB peak.

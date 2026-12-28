@@ -14,4 +14,9 @@ juce::File folder();
 juce::File latestReport();                       // the newest report, or a nonexistent file
 juce::String systemSummary();                    // version, Windows, CPU, memory
 juce::String recentActions();
+
+// Problems that aren't crashes (a file that won't open...), appended to "Problems.log" in folder(),
+// with the version and time, so Josh can send it. Message thread.
+void logProblem (const juce::String& text);
+juce::File problemLog();
 } // namespace pointwave::crashlog

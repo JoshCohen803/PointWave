@@ -1,4 +1,6 @@
 #include "audio/AudioData.h"
+#include "audio/WavFallback.h"
+#include "platform/WindowsDecoder.h"
 
 namespace pointwave
 {
@@ -90,35 +92,22 @@ void AudioData::buildPeaks()
     }
 }
 
-LoadResult loadAudioFile (const juce::File& file,
-                          std::atomic<float>& progress,
+LoadResult readWholeFile (juce::AudioFormatReader& reader, std::atomic<float>& progress,
                           const std::function<bool()>& shouldCancel)
 {
     LoadResult result;
-
-    juce::AudioFormatManager formats;
-    formats.registerBasicFormats();
-
-    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
-    if (reader == nullptr)
-    {
-        result.error = "Unsupported or unreadable file";
-        return result;
-    }
-
-    if (reader->lengthInSamples <= 0 || reader->numChannels <= 0)
+    if (reader.lengthInSamples <= 0 || reader.numChannels <= 0)
     {
         result.error = "The file contains no audio";
         return result;
     }
 
-    result.formatName = reader->getFormatName().upToFirstOccurrenceOf (" file", false, true).trim();
-    result.bitsPerSample = (int) reader->bitsPerSample;
-    result.markers = MarkerList::readFrom (reader->metadataValues, reader->lengthInSamples);
-    result.isCompressed = ! file.hasFileExtension ("wav;aif;aiff;flac");
+    result.formatName = reader.getFormatName().upToFirstOccurrenceOf (" file", false, true).trim();
+    result.bitsPerSample = (int) reader.bitsPerSample;
+    result.markers = MarkerList::readFrom (reader.metadataValues, reader.lengthInSamples);
 
-    const auto numSamples = reader->lengthInSamples;
-    const auto numChannels = (int) reader->numChannels;
+    const auto numSamples = reader.lengthInSamples;
+    const auto numChannels = (int) reader.numChannels;
 
     if (numSamples > std::numeric_limits<int>::max())
     {
@@ -137,7 +126,7 @@ LoadResult loadAudioFile (const juce::File& file,
         return result;
     }
 
-    data->sampleRate = reader->sampleRate;
+    data->sampleRate = reader.sampleRate;
     data->numSamples = numSamples;
     data->numChannels = numChannels;
 
@@ -148,12 +137,149 @@ LoadResult loadAudioFile (const juce::File& file,
             return {};
 
         const auto n = (int) juce::jmin<juce::int64> (chunk, numSamples - pos);
-        reader->read (&data->buffer, (int) pos, n, pos, true, true);
+        reader.read (&data->buffer, (int) pos, n, pos, true, true);
         progress.store ((float) (pos + n) / (float) numSamples);
     }
 
     data->buildPeaks();
     result.data = std::move (data);
     return result;
+}
+
+LoadResult loadAudioFile (const juce::File& file,
+                          std::atomic<float>& progress,
+                          const std::function<bool()>& shouldCancel)
+{
+    LoadResult failed;
+    if (! file.existsAsFile())
+    {
+        failed.error = "The file isn't there any more";
+        return failed;
+    }
+    if (file.getSize() == 0)
+    {
+        failed.error = "The file is empty (0 bytes)";
+        return failed;
+    }
+    {
+        juce::FileInputStream probe (file);
+        if (! probe.openedOk())
+        {
+            failed.error = "Couldn't open the file (" + probe.getStatus().getErrorMessage().trim()
+                           + "). Another program may have it locked.";
+            failed.details = failed.error;
+            return failed;
+        }
+    }
+
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    juce::StringArray tried;
+    const bool compressedName = ! file.hasFileExtension ("wav;aif;aiff;flac;bwf");
+
+    auto finish = [&] (LoadResult r)
+    {
+        if (r.data != nullptr && r.formatName.isEmpty())
+            r.formatName = file.getFileExtension().substring (1).toUpperCase();
+        return r;
+    };
+
+    // A WAV cut short (a copy that stopped, a recorder that crashed) claims more audio than the
+    // file holds; JUCE would pad it with silence, so let the WAV fallback read what is there.
+    auto claimsTooMuch = [&file] (const juce::AudioFormatReader& reader)
+    {
+        return reader.getFormatName().containsIgnoreCase ("WAV") && reader.bitsPerSample >= 8
+               && (juce::int64) reader.lengthInSamples * reader.numChannels * (reader.bitsPerSample / 8) > file.getSize();
+    };
+
+    // A WAV that isn't plain PCM or float: JUCE would read A-law and mu-law as 8-bit PCM (noise),
+    // so these go straight to PointWave's own WAV decoders.
+    if (const auto tag = wavFormatTag (file); tag >= 0 && tag != 1 && tag != 3)
+    {
+        auto r = loadWavFallback (file, progress, shouldCancel);
+        if (r.data != nullptr || shouldCancel())
+            return finish (std::move (r));
+        tried.add ("WAV (" + wavFormatName (tag) + "): " + r.error);
+    }
+
+    // 1. The reader for the file's extension (the usual case).
+    if (std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file)); reader != nullptr)
+    {
+        if (claimsTooMuch (*reader))
+            tried.add ("WAV header claims more audio than the file holds");
+        else if (reader->lengthInSamples > 0 && reader->numChannels > 0)
+        {
+            auto r = readWholeFile (*reader, progress, shouldCancel);
+            r.isCompressed = compressedName;
+            if (r.data != nullptr || r.error.isEmpty())
+                return finish (std::move (r));
+            tried.add (reader->getFormatName() + ": " + r.error);
+            if (r.error.startsWith ("Not enough memory"))
+                return r;
+        }
+        else
+        {
+            tried.add (reader->getFormatName() + ": no audio found (length 0)");
+        }
+    }
+    else
+    {
+        tried.add ("no reader for ." + file.getFileExtension().substring (1));
+    }
+    if (shouldCancel())
+        return {};
+
+    // 2. Whatever the file really is, whatever it's called (an MP3 named .wav, a WAV named .mp3).
+    {
+        auto stream = std::make_unique<juce::FileInputStream> (file);
+        // JUCE's MP3 reader finds "frames" in almost anything (AAC, ADPCM...): only believe it
+        // when the file starts like an MP3 (an ID3 tag or an MPEG frame header).
+        auto startsLikeMpeg = [&file]
+        {
+            juce::FileInputStream in (file);
+            juce::uint8 b[3] = {};
+            return in.read (b, 3) == 3 && ((b[0] == 'I' && b[1] == 'D' && b[2] == '3') || (b[0] == 0xff && (b[1] & 0xe0) == 0xe0));
+        };
+        if (std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (std::move (stream)));
+            reader != nullptr && ! claimsTooMuch (*reader)
+            && ! (reader->getFormatName().containsIgnoreCase ("MP3") && ! startsLikeMpeg()))
+        {
+            if (reader->lengthInSamples > 0 && reader->numChannels > 0)
+            {
+                auto r = readWholeFile (*reader, progress, shouldCancel);
+                r.isCompressed = reader->getFormatName().containsIgnoreCase ("MP3") || reader->getFormatName().containsIgnoreCase ("Ogg");
+                if (r.data != nullptr || r.error.isEmpty())
+                    return finish (std::move (r));
+                tried.add ("by content, " + reader->getFormatName() + ": " + r.error);
+            }
+            else
+            {
+                tried.add ("by content, " + reader->getFormatName() + ": length 0");
+            }
+        }
+    }
+    if (shouldCancel())
+        return {};
+
+    // 3. WAVs JUCE can't read: compressed, damaged or unfinished.
+    LoadResult wavResult = loadWavFallback (file, progress, shouldCancel);
+    const bool isWav = wavResult.error != "Not a WAV file";
+    if (wavResult.data != nullptr)
+        return finish (std::move (wavResult));
+    if (shouldCancel())
+        return {};
+    if (isWav)
+        tried.add ("WAV: " + wavResult.error);
+
+    // 4. The codecs built into Windows (AAC/M4A, WMA, rarer WAV codecs).
+    auto windows = platform::decodeWithWindows (file, progress, shouldCancel);
+    if (windows.data != nullptr || shouldCancel())
+        return finish (std::move (windows));
+    tried.add ("Windows: " + windows.error);
+
+    failed.error = isWav ? wavResult.error + (wavResult.error.contains ("can't decode") ? ", and neither can Windows" : "")
+                         : juce::String ("PointWave doesn't recognise this kind of file");
+    failed.details = (isWav ? describeWavHeader (file) + "\n" : juce::String()) + "Tried: " + tried.joinIntoString ("; ");
+    return failed;
 }
 } // namespace pointwave

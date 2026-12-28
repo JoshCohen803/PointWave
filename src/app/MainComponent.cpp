@@ -347,6 +347,9 @@ void MainComponent::onLoadFinished (const std::shared_ptr<AudioDocument>& doc, L
     else
     {
         doc->error = result.error.isNotEmpty() ? result.error : juce::String ("Couldn't read the file");
+        crashlog::logProblem ("Couldn't open " + doc->file.getFullPathName() + " (" + juce::String (doc->file.getSize()) + " bytes): "
+                              + doc->error + (result.details.isNotEmpty() ? "\n" + result.details : juce::String()));
+        crashlog::noteAction ("Open failed: " + doc->file.getFileName());
     }
 
     if (activeDoc() == doc.get())
@@ -505,7 +508,7 @@ void MainComponent::showOpenDialog()
     const auto start = lastFolder.isNotEmpty() ? juce::File (lastFolder)
                                                : juce::File::getSpecialLocation (juce::File::userMusicDirectory);
 
-    chooser = std::make_unique<juce::FileChooser> ("Open audio files", start, formatManager.getWildcardForAllFormats() + ";*" + sessionExtension);
+    chooser = std::make_unique<juce::FileChooser> ("Open audio files", start, (formatManager.getWildcardForAllFormats() + ";" + extraAudioWildcard()) + ";*" + sessionExtension);
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
                               | juce::FileBrowserComponent::canSelectMultipleItems,
                           [this] (const juce::FileChooser& fc) { openFiles (fc.getResults()); });
@@ -1120,6 +1123,7 @@ bool MainComponent::isInterestedInFileDrag (const juce::StringArray& files)
 {
     for (const auto& f : files)
         if (formatManager.findFormatForFileExtension (juce::File (f).getFileExtension()) != nullptr
+            || juce::File (f).hasFileExtension (extraAudioExtensions())
             || juce::File (f).hasFileExtension (sessionExtension))
             return true;
     return false;

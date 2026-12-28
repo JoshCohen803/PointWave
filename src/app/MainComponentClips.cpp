@@ -176,7 +176,7 @@ void MainComponent::insertFileAtCursor()
     const auto lastFolder = appProperties.getUserSettings()->getValue ("lastFolder");
     chooser = std::make_unique<juce::FileChooser> ("Insert audio file",
                                                    lastFolder.isNotEmpty() ? juce::File (lastFolder) : juce::File::getSpecialLocation (juce::File::userMusicDirectory),
-                                                   formatManager.getWildcardForAllFormats());
+                                                   (formatManager.getWildcardForAllFormats() + ";" + extraAudioWildcard()));
     juce::Component::SafePointer<MainComponent> safeThis (this);
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
                               | juce::FileBrowserComponent::canSelectMultipleItems,

@@ -332,13 +332,15 @@ void MainComponent::showReportProblem()
             << "Audio output: " << engine.getOutputDeviceName() << "\n"
             << "Recording input: " << appProperties.getUserSettings()->getValue ("recordDevice", "(not set)") << "\n"
             << "\nRecent actions:\n" << crashlog::recentActions();
+    if (const auto log = crashlog::problemLog(); log.existsAsFile())
+        details << "\nRecent problems (Problems.log):\n" << log.loadFileAsString().getLastCharacters (6000) << "\n";
     if (report.existsAsFile())
         details << "\nLast crash report (" << report.getFileName() << "):\n" << report.loadFileAsString();
 
     juce::String message ("Tell Josh what you were doing and what went wrong. ");
     message << (report.existsAsFile() ? "The last crash report is from " + report.getLastModificationTime().toString (true, true, false) + "."
                                       : juce::String ("There are no crash reports."))
-            << "\n\nCopy Details puts the version, Windows, devices, recent actions"
+            << "\n\nCopy Details puts the version, Windows, devices, recent actions, files that wouldn't open"
             << (report.existsAsFile() ? " and the crash report" : "") << " on the clipboard, ready to paste into an email or message.";
 
     juce::Component::SafePointer<MainComponent> safe (this);

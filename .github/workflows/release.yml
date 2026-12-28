@@ -41,7 +41,7 @@ jobs:
       - name: Run every test suite before publishing
         shell: pwsh
         run: |
-          foreach ($suite in "truepeak", "effects", "multitrack", "render", "envelope", "stretch", "markers") {
+          foreach ($suite in "truepeak", "effects", "multitrack", "render", "envelope", "stretch", "markers", "open") {
             build/PointWaveTests_artefacts/Release/PointWaveTests.exe $suite
             if ($LASTEXITCODE -ne 0) { throw "The $suite checks failed: not publishing" }
           }

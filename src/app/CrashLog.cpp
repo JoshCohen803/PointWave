@@ -95,3 +95,21 @@ juce::File latestReport()
     return newest;
 }
 } // namespace pointwave::crashlog
+
+namespace pointwave::crashlog
+{
+juce::File problemLog()
+{
+    return folder().getChildFile ("Problems.log");
+}
+
+void logProblem (const juce::String& text)
+{
+    auto log = problemLog();
+    log.getParentDirectory().createDirectory();
+    if (log.getSize() > 1024 * 1024) // keep it small: start again past 1 MB
+        log.deleteFile();
+    log.appendText (juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H:%M:%S") + "  PointWave " + juce::String (POINTWAVE_VERSION)
+                    + "\n" + text.trimEnd() + "\n\n");
+}
+} // namespace pointwave::crashlog

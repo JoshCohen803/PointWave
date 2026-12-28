@@ -416,11 +416,11 @@ void WaveformView::paintEmpty (juce::Graphics& g)
     g.drawRoundedRectangle (card.reduced (0.5f), theme::radiusLarge, 1.0f);
 
     juce::String title = "Drop audio here";
-    juce::String detail = juce::String (juce::CharPointer_UTF8 ("WAV, MP3 or FLAC  \xc2\xb7  or press Ctrl+O to open"));
+    juce::String detail = juce::String (juce::CharPointer_UTF8 ("WAV, MP3, FLAC, M4A and more  \xc2\xb7  or press Ctrl+O to open"));
     if (doc != nullptr && doc->error.isNotEmpty())
     {
         title = "Couldn't open " + doc->file.getFileName();
-        detail = doc->error;
+        detail = doc->error + ". The details are saved: Help > Report a Problem > Copy Details.";
     }
     else if (doc != nullptr)
     {
@@ -428,7 +428,7 @@ void WaveformView::paintEmpty (juce::Graphics& g)
         detail = juce::String (juce::roundToInt (doc->loadProgress.load() * 100.0f)) + "%";
     }
 
-    auto centre = card.toNearestInt().withSizeKeepingCentre (juce::jmin (640, card.toNearestInt().getWidth() - 40), 70);
+    auto centre = card.toNearestInt().withSizeKeepingCentre (juce::jmin (640, card.toNearestInt().getWidth() - 40), 90);
 
     // Dashed drop zone outline
     const auto zone = card.reduced (24.0f);
@@ -445,7 +445,7 @@ void WaveformView::paintEmpty (juce::Graphics& g)
     g.drawText (title, centre.removeFromTop (36), juce::Justification::centred, true);
     g.setColour (theme::textDim);
     g.setFont (theme::uiFont (15.0f));
-    g.drawText (detail, centre, juce::Justification::centred, true);
+    g.drawFittedText (detail, centre, juce::Justification::centredTop, 3, 1.0f);
 }
 
 void WaveformView::paintOverview (juce::Graphics& g)

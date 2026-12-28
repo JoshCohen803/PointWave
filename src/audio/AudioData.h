@@ -47,9 +47,19 @@ struct LoadResult
     bool isCompressed = false;
     juce::String error;
     MarkerList markers; // WAV cue points
+    juce::String details; // when it failed: what the file looks like and what was tried (for the log)
 };
 
-// Decodes a whole file into memory. Runs on a background thread.
+// Files PointWave opens beyond JUCE's own formats (through its fallbacks and Windows' decoders).
+inline const char* extraAudioExtensions() { return "m4a;aac;wma;mp2;mpa;bwf"; }
+inline juce::String extraAudioWildcard() { return "*.m4a;*.aac;*.wma;*.mp2;*.mpa;*.bwf"; }
+
+// Reads all of a reader into memory (with its markers). Background thread.
+LoadResult readWholeFile (juce::AudioFormatReader& reader, std::atomic<float>& progress,
+                          const std::function<bool()>& shouldCancel);
+
+// Decodes a whole file into memory, trying every way PointWave knows (see AudioData.cpp).
+// Runs on a background thread.
 LoadResult loadAudioFile (const juce::File& file,
                           std::atomic<float>& progress,
                           const std::function<bool()>& shouldCancel);

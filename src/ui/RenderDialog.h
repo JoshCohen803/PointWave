@@ -125,7 +125,8 @@ public:
     static void show (Request request, juce::Component* parent, std::function<void (RenderSettings, juce::File, RenderDialog&)> onRender)
     {
         juce::DialogWindow::LaunchOptions options;
-        options.content.setOwned (new RenderDialog (std::move (request), std::move (onRender)));
+        auto* dialog = new RenderDialog (std::move (request), std::move (onRender));
+        options.content.setOwned (dialog);
         options.dialogTitle = "Render";
         options.dialogBackgroundColour = theme::windowBg;
         options.componentToCentreAround = parent;
@@ -133,6 +134,17 @@ public:
         options.resizable = false;
         options.escapeKeyTriggersCloseButton = true;
         options.launchAsync();
+
+        // Ready to type the file name straight away (selected, so typing replaces it; Enter renders).
+        juce::Component::SafePointer<RenderDialog> safe (dialog);
+        juce::MessageManager::callAsync ([safe]
+        {
+            if (auto* d = safe.getComponent(); d != nullptr && d->isShowing())
+            {
+                d->name.grabKeyboardFocus();
+                d->name.selectAll();
+            }
+        });
     }
 
     // --- While rendering: the same window shows the progress, the time left and when it will be done.

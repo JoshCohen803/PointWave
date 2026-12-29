@@ -52,6 +52,7 @@ FileList::FileList (const std::vector<std::shared_ptr<AudioDocument>>& documents
     list.setModel (this);
     list.setRowHeight (rowHeight);
     list.setRowSelectedOnMouseDown (false); // so a row can be dragged to the multitrack view without switching to it
+    list.setMultipleSelectionEnabled (true); // Ctrl+click / Shift+click, to close several at once
     list.setOutlineThickness (0);
     list.setWantsKeyboardFocus (false);
     list.setMouseClickGrabsKeyboardFocus (false);
@@ -79,10 +80,83 @@ FileList::FileList (const std::vector<std::shared_ptr<AudioDocument>>& documents
 void FileList::setActiveIndex (int index)
 {
     const juce::ScopedValueSetter<bool> guard (updating, true);
-    if (index >= 0)
+    activeRow = index;
+    // Switching to a file inside the selection keeps the selection; any other file selects just it.
+    if (index >= 0 && ! list.isRowSelected (index))
         list.selectRow (index, false, true);
-    else
+    else if (index < 0)
         list.deselectAllRows();
+    list.repaint();
+}
+
+std::vector<int> FileList::getSelectedRows() const
+{
+    std::vector<int> rows;
+    for (int i = 0; i < list.getNumSelectedRows(); ++i)
+        if (const auto row = list.getSelectedRow (i); juce::isPositiveAndBelow (row, (int) docs.size()))
+            rows.push_back (row);
+    std::sort (rows.begin(), rows.end());
+    return rows;
+}
+
+void FileList::selectAll()
+{
+    const juce::ScopedValueSetter<bool> guard (updating, true);
+    list.selectRangeOfRows (0, (int) docs.size() - 1, true);
+    if (juce::isPositiveAndBelow (activeRow, (int) docs.size()))
+        list.selectRow (activeRow, false, false);   // keeps the active file as the anchor for Shift+click
+    list.repaint();
+}
+
+void FileList::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.eventComponent == &closeRow)
+        return;
+    const auto p = e.getEventRelativeTo (&list).getPosition();
+    pressRow = list.getRowContainingPosition (p.x, p.y);
+}
+
+void FileList::listBoxItemClicked (int row, const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu())
+        showMenu (row);
+}
+
+void FileList::showMenu (int row)
+{
+    if (! juce::isPositiveAndBelow (row, (int) docs.size()))
+        return;
+
+    const auto selected = getSelectedRows();
+    const int count = (int) selected.size();
+    juce::PopupMenu menu;
+    menu.addItem (1, count > 1 ? "Close " + juce::String (count) + " Selected Files" : "Close " + docs[(size_t) row]->file.getFileName());
+    menu.addItem (2, "Close Other Files", (int) docs.size() > count);
+    menu.addSeparator();
+    menu.addItem (3, "Select All Files", (int) docs.size() > 1 && count < (int) docs.size());
+
+    juce::Component::SafePointer<FileList> safe (this);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (nullptr).withMousePosition(),
+                        [safe, selected, row] (int result)
+    {
+        auto* self = safe.getComponent();
+        if (self == nullptr || result == 0)
+            return;
+        if (result == 3)
+        {
+            self->selectAll();
+            return;
+        }
+        std::vector<int> rows;
+        if (result == 1)
+            rows = selected.empty() ? std::vector<int> { row } : selected;
+        else
+            for (int i = 0; i < (int) self->docs.size(); ++i)
+                if (std::find (selected.begin(), selected.end(), i) == selected.end())
+                    rows.push_back (i);
+        if (self->onCloseMany != nullptr && ! rows.empty())
+            self->onCloseMany (rows);
+    });
 }
 
 void FileList::setPlayingIndex (int index)
@@ -101,6 +175,19 @@ void FileList::refresh()
     else
         setHoverRow (hoverRow);   // rows may have moved
     list.updateContent();
+    if (docs.size() != knownCount)
+    {
+        // Files opened or closed: the rows moved, so keep just the file on screen selected.
+        knownCount = docs.size();
+        const juce::ScopedValueSetter<bool> guard (updating, true);
+        if (juce::isPositiveAndBelow (activeRow, (int) docs.size()))
+            list.selectRow (activeRow, false, true);
+        else
+        {
+            activeRow = -1;
+            list.deselectAllRows();
+        }
+    }
     list.repaint();
     repaint();
 }
@@ -193,12 +280,23 @@ void FileList::paintListBoxItem (int row, juce::Graphics& g, int width, int heig
     const auto& doc = *docs[(size_t) row];
     auto bounds = juce::Rectangle<float> (0.0f, 0.0f, (float) width, (float) height).reduced (0.0f, 2.0f);
 
-    if (selected)
+    // Selected rows are filled; the file on screen also gets the accent bar (and a thin outline
+    // when several are selected, so it stands out among them).
+    const bool isActive = row == activeRow;
+    if (selected || isActive)
     {
-        g.setColour (theme::rowSelected);
+        g.setColour (theme::rowSelected.withMultipliedAlpha (selected ? 1.0f : 0.5f));
         g.fillRoundedRectangle (bounds, theme::radius);
+    }
+    if (isActive)
+    {
         g.setColour (theme::accent);
         g.fillRoundedRectangle (bounds.withWidth (3.0f).reduced (0.0f, 12.0f), 1.5f);
+        if (list.getNumSelectedRows() > 1)
+        {
+            g.setColour (theme::accent.withAlpha (0.8f));
+            g.drawRoundedRectangle (bounds.reduced (0.5f), theme::radius, 1.0f);
+        }
     }
 
     auto r = bounds.toNearestInt().reduced (10, 6);
@@ -283,9 +381,11 @@ void FileList::paintListBoxItem (int row, juce::Graphics& g, int width, int heig
 
 juce::var FileList::getDragSourceDescription (const juce::SparseSet<int>& rows)
 {
-    if (rows.size() != 1 || ! juce::isPositiveAndBelow (rows[0], (int) docs.size()) || ! docs[(size_t) rows[0]]->isReady())
+    // A drag carries the row it started on (with several selected, the list offers them all).
+    const int row = rows.contains (pressRow) ? pressRow : (rows.size() == 1 ? rows[0] : -1);
+    if (! juce::isPositiveAndBelow (row, (int) docs.size()) || ! docs[(size_t) row]->isReady())
         return {};
-    return "pointwave-doc:" + juce::String (rows[0]);
+    return "pointwave-doc:" + juce::String (row);
 }
 
 void FileList::selectedRowsChanged (int lastRowSelected)

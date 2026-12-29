@@ -11,7 +11,7 @@ namespace pointwave
 inline juce::File writeUserGuide (juce::ApplicationCommandManager& commands, const juce::String& version)
 {
     const std::pair<const char*, juce::CommandID> keys[] = {
-        { "fileOpen", CommandIDs::fileOpen }, { "fileSave", CommandIDs::fileSave }, { "fileSaveAs", CommandIDs::fileSaveAs },
+        { "fileOpen", CommandIDs::fileOpen }, { "fileClose", CommandIDs::fileClose }, { "fileSave", CommandIDs::fileSave }, { "fileSaveAs", CommandIDs::fileSaveAs },
         { "fileRender", CommandIDs::fileRender }, { "fileNewSession", CommandIDs::fileNewSession },
         { "viewNextProject", CommandIDs::viewNextProject }, { "fileCloseProject", CommandIDs::fileCloseProject },
         { "editUndo", CommandIDs::editUndo }, { "editRedo", CommandIDs::editRedo }, { "editCut", CommandIDs::editCut },
@@ -44,7 +44,7 @@ inline juce::File writeUserGuide (juce::ApplicationCommandManager& commands, con
     juce::String body = R"HTML(
 <h2>1. Open and play</h2>
 <ul>
-<li><b>Open</b> WAV, MP3 or FLAC files with {fileOpen}, or drag them onto the window. Every open file is listed under <b>Files</b> on the left: click one to switch to it.</li>
+<li><b>Open</b> WAV, MP3 or FLAC files with {fileOpen}, or drag them onto the window. Every open file is listed under <b>Files</b> on the left: click one to switch to it. Ctrl+click several (Shift+click for a run) and press {fileClose} to close them all at once, or right-click them for Close Selected Files.</li>
 <li><b>Play / stop</b> with {transportPlayStop}. {transportPause} pauses and leaves the cursor where you stopped. {transportGoToStart} and {transportGoToEnd} go to the start and end.</li>
 <li><b>Click</b> in the waveform to put the cursor there (while playing, playback jumps there). <b>Drag</b> to select a part; Play then plays just the selection, and {transportLoop} loops it.</li>
 <li><b>Zoom</b> with {viewZoomIn} and {viewZoomOut}, or {viewZoomFit} to see the whole file. The strip across the top shows the whole file: drag in it to move around.</li>

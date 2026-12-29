@@ -105,6 +105,14 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
         if (juce::isPositiveAndBelow (index, (int) docs.size()))
             requestClose (docs[(size_t) index]);
     };
+    fileList.onCloseMany = [this] (std::vector<int> rows)
+    {
+        std::vector<std::shared_ptr<AudioDocument>> files;
+        for (auto row : rows)
+            if (juce::isPositiveAndBelow (row, (int) docs.size()))
+                files.push_back (docs[(size_t) row]);
+        requestCloseFiles (std::move (files));
+    };
 
     waveform.onCursorSet = [this] (juce::int64 sample)
     {
@@ -479,7 +487,44 @@ bool MainComponent::playingOther() const
 
 void MainComponent::closeActive()
 {
+    // With several files selected in Files, File > Close (Ctrl+W) closes them all (like ocenaudio).
+    if (const auto rows = fileList.getSelectedRows(); rows.size() > 1)
+    {
+        std::vector<std::shared_ptr<AudioDocument>> files;
+        for (auto row : rows)
+            files.push_back (docs[(size_t) row]);
+        requestCloseFiles (std::move (files));
+        return;
+    }
     requestClose (activeDocPtr());
+}
+
+void MainComponent::requestCloseFiles (std::vector<std::shared_ptr<AudioDocument>> files)
+{
+    // Files still saving stay open (closing them would lose the save).
+    std::vector<juce::String> busy;
+    while (! files.empty() && (files.front() == nullptr || files.front()->saving))
+    {
+        if (files.front() != nullptr)
+            busy.push_back (files.front()->file.getFileName());
+        files.erase (files.begin());
+    }
+    if (! busy.empty())
+        showEditError ("Wait for " + busy.front() + " to finish saving.");
+    if (files.empty())
+        return;
+
+    auto doc = files.front();
+    files.erase (files.begin());
+    juce::Component::SafePointer<MainComponent> safeThis (this);
+    confirmClose (doc, [safeThis, doc, rest = std::move (files)] (bool ok)
+    {
+        auto* self = safeThis.getComponent();
+        if (self == nullptr || ! ok)
+            return;   // Cancel: the rest stay open
+        self->closeDocument (doc);
+        self->requestCloseFiles (rest);
+    });
 }
 
 // Close one file, asking about unsaved changes first (File > Close, or its X in Files).
@@ -1396,7 +1441,10 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             break;
 
         case CommandIDs::fileClose:
-            info.setInfo ("Close", "Close the current file", "File", 0);
+            if (const auto n = (int) fileList.getSelectedRows().size(); n > 1 && ! multitrack)
+                info.setInfo ("Close " + juce::String (n) + " Selected Files", "Close the files selected in Files", "File", 0);
+            else
+                info.setInfo ("Close", "Close the current file", "File", 0);
             info.addDefaultKeypress ('w', ctrl);
             info.setActive (activeDoc() != nullptr && ! multitrack);
             break;

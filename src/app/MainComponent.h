@@ -90,6 +90,8 @@ private:
     void setActive (int index);
     void closeActive();
     void requestClose (std::shared_ptr<AudioDocument> doc);
+    // Several files (selected in Files): asks about each unsaved one in turn; Cancel stops there.
+    void requestCloseFiles (std::vector<std::shared_ptr<AudioDocument>> files);
     void onLoadFinished (const std::shared_ptr<AudioDocument>& doc, LoadResult result);
     void startLoudnessAnalysis (const std::shared_ptr<AudioDocument>& doc);
     void showLoudnessStatistics();

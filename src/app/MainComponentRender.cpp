@@ -152,7 +152,7 @@ void MainComponent::startRender (RenderSettings settings, juce::File target, Ren
     else if (auto* doc = activeDoc(); doc != nullptr && doc->isReady())
     {
         data = doc->data;
-        envelope = envelopeOf (doc);
+        envelope = savedEnvelopeOf (doc);
         markers = doc->markers;
     }
     if (mix == nullptr && data == nullptr)

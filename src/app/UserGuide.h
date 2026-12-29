@@ -56,6 +56,7 @@ inline juce::File writeUserGuide (juce::ApplicationCommandManager& commands, con
 <ul>
 <li>Select a part, then {editDelete} removes it, {editTrim} keeps only the selection, and {editCut} / {editCopy} / {editPaste} work as usual (paste goes in at the cursor).</li>
 <li><b>Undo</b> with {editUndo} and <b>redo</b> with {editRedo}. Every edit and effect can be undone.</li>
+<li><b>Selection volume</b>: select a part and a volume bar appears over it. Drag it to hear the part louder or quieter, then click the check to keep it (or the X to put it back).</li>
 <li><b>Effects</b> menu: fades, gain, normalize, Loudness Normalize, compressor, limiter, EQ and more. They work on the selection, or on the whole file if nothing is selected. Most have <b>Preview</b> so you can hear them first.</li>
 <li><b>Reduce Noise</b> (Effects) removes steady hiss, hum or room tone: choose Light, Medium or Strong and it does the rest.</li>
 <li><b>Several parts:</b> hold Ctrl and drag to add another part to the selection. Edit &gt; Select &gt; Select Silences selects every pause at once; {editDelete} then removes them all (one {editUndo} brings them back), and effects apply to each part.</li>

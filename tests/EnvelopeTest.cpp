@@ -65,6 +65,26 @@ int runEnvelopeTests()
            "applying the envelope scales the samples");
     check (near (d.buffer.getSample (0, 2500), 0.8f), "the original is untouched");
 
+    {
+        // The selection volume bar: a gain over ranges, on top of the envelope, with hard edges.
+        Envelope flat;
+        const auto up = flat.withGainOver ({ { 1000, 2000 } }, 2.0f);
+        check (near (up.gainAt (999.0), 1.0f) && near (up.gainAt (1000.0), 2.0f) && near (up.gainAt (1999.0), 2.0f)
+                   && near (up.gainAt (2000.0), 1.0f) && near (up.gainAt (0.0), 1.0f) && near (up.gainAt (5000.0), 1.0f),
+               "selection gain on no envelope: x2 inside [1000, 2000) only, boosts allowed");
+
+        Envelope ramp;
+        ramp.points = { { 0, 1.0f }, { 4000, 0.0f } };
+        const auto both = ramp.withGainOver ({ { 1000, 2000 }, { 3000, 3500 } }, 0.5f);
+        bool same = true;
+        for (double s : { 0.0, 500.0, 999.0, 1000.0, 1500.0, 1999.0, 2000.0, 2500.0, 3000.0, 3200.0, 3499.0, 3500.0, 3900.0 })
+        {
+            const bool in = (s >= 1000 && s < 2000) || (s >= 3000 && s < 3500);
+            same = same && near (both.gainAt (s), ramp.gainAt (s) * (in ? 0.5f : 1.0f));
+        }
+        check (same, "selection gain multiplies the envelope inside each part and leaves the rest");
+    }
+
     std::cout << (failures == 0 ? "all envelope checks passed\n" : "SOME ENVELOPE CHECKS FAILED\n");
     return failures;
 }

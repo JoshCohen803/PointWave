@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio/AudioData.h"
+#include <algorithm>
 #include <vector>
 
 namespace pointwave
@@ -90,6 +91,31 @@ struct Envelope
                 if (p.sample >= start)
                     p.sample += inserted;
         }
+    }
+    // This envelope with 'gain' (linear, may be over 1) multiplied in over each [start, end)
+    // range, with hard steps at the edges, which is what Effects > Gain on those ranges does.
+    // Used to hear and show a volume change before it is applied.
+    Envelope withGainOver (const std::vector<std::pair<juce::int64, juce::int64>>& ranges, float gain) const
+    {
+        std::vector<juce::int64> at;
+        for (const auto& p : points)
+            at.push_back (p.sample);
+        for (const auto& [s, e] : ranges)
+            for (auto x : { s - 1, s, e - 1, e })
+                if (x >= 0)
+                    at.push_back (x);
+        std::sort (at.begin(), at.end());
+        at.erase (std::unique (at.begin(), at.end()), at.end());
+
+        auto inside = [&ranges] (juce::int64 x)
+        {
+            return std::any_of (ranges.begin(), ranges.end(), [x] (const auto& r) { return x >= r.first && x < r.second; });
+        };
+        Envelope out;
+        out.points.reserve (at.size());
+        for (auto x : at)
+            out.points.push_back ({ x, gainAt ((double) x) * (inside (x) ? gain : 1.0f) });
+        return out;
     }
 };
 

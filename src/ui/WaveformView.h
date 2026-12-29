@@ -2,6 +2,7 @@
 
 #include "audio/AudioDocument.h"
 #include "ui/SpectrogramRenderer.h"
+#include "ui/SelectionGainBar.h"
 #include "ui/Theme.h"
 #include "edit/Envelope.h"
 
@@ -48,6 +49,12 @@ public:
     std::function<void (int index)> onMarkerRename;
     std::function<void (int index)> onMarkerDelete;
 
+    // The volume bar over the selection (see SelectionGainBar). canAdjustSelection says whether
+    // it may show (the file can be edited now); the others are its slider, check and X.
+    std::function<bool()> canAdjustSelection;
+    std::function<void (float db)> onSelectionGain;
+    std::function<void()> onSelectionGainApply, onSelectionGainCancel;
+
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -71,6 +78,7 @@ private:
     void paintEmpty (juce::Graphics&);
     void paintEnvelope (juce::Graphics&, juce::Rectangle<int> lane);
     void paintMarkers (juce::Graphics&);
+    void layoutGainBar();
     juce::Rectangle<float> markerFlag (int index) const;
     int markerFlagAt (juce::Point<int>) const;
     bool markerMouseDown (const juce::MouseEvent&);
@@ -113,6 +121,8 @@ private:
     MarkerList markersBefore;
     Envelope envBefore;
     static constexpr float envelopeMargin = 6.0f;
+
+    SelectionGainBar gainBar;
 
     bool spectrogram = false;
     std::unique_ptr<SpectrogramRenderer> spectro;

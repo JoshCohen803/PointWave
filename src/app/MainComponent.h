@@ -127,7 +127,15 @@ private:
                     juce::int64 selStartAfter, juce::int64 selEndAfter, bool isProcessing,
                     const MarkerList* markersAfter = nullptr, const Envelope* envelopeAfter = nullptr);
     // Volume envelope (MainComponentEditing.cpp).
+    // What playback hears: the envelope plus a pending gain-bar change (see AudioDocument).
     static std::shared_ptr<const Envelope> envelopeOf (const AudioDocument* d)
+    {
+        if (d != nullptr && d->hasSelectionGain())
+            return std::make_shared<const Envelope> (d->heardEnvelope());
+        return savedEnvelopeOf (d);
+    }
+    // What is saved and rendered: the file's own envelope only.
+    static std::shared_ptr<const Envelope> savedEnvelopeOf (const AudioDocument* d)
     {
         return d != nullptr && ! d->envelope.isEmpty() ? std::make_shared<const Envelope> (d->envelope) : nullptr;
     }
@@ -233,7 +241,7 @@ private:
     void deleteSelection();
     void trimToSelection();
     void showEffect (int effectIndex);
-    void runEffect (int effectIndex, const ParamValues& values);
+    void runEffect (int effectIndex, const ParamValues& values, bool rememberValues = true);   // rememberValues: as the dialog's next defaults
     void startPreview (int effectIndex, const ParamValues& values);
     void stopPreview();
     ParamValues loadEffectValues (const Effect& fx);

@@ -116,6 +116,7 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
 
     waveform.onCursorSet = [this] (juce::int64 sample)
     {
+        publishEnvelope();   // clicking clears the selection, and any gain-bar change with it
         if (engine.isPlaying() && ! playingOther())
         {
             // Clicking while playing jumps playback there, like ocenaudio.
@@ -126,7 +127,53 @@ MainComponent::MainComponent (juce::ApplicationCommandManager& commandManager)
         updateLoopRegion();
         updateLcd();
     };
-    waveform.onSelectionChanged = [this] { updateLoopRegion(); updateLcd(); updateStatus(); };
+    waveform.onSelectionChanged = [this]
+    {
+        updateLoopRegion();
+        updateLcd();
+        updateStatus();
+        publishEnvelope();   // a gain-bar change for the old selection no longer counts
+    };
+
+    // The volume bar over the selection: heard live through the envelope, applied as Gain.
+    waveform.canAdjustSelection = [this] { return canEdit() && ! recorder.isRecording(); };
+    waveform.onSelectionGain = [this] (float db)
+    {
+        if (auto* doc = activeDoc(); doc != nullptr && doc->hasSelection())
+        {
+            doc->setSelectionGain (db);
+            publishEnvelope();
+            waveform.repaint();
+        }
+    };
+    waveform.onSelectionGainCancel = [this]
+    {
+        if (auto* doc = activeDoc())
+        {
+            doc->clearSelectionGain();
+            publishEnvelope();
+            waveform.repaint();
+        }
+    };
+    waveform.onSelectionGainApply = [this]
+    {
+        auto* doc = activeDoc();
+        if (doc == nullptr)
+            return;
+        const auto db = doc->hasSelectionGain() ? doc->selectionGainDb : 0.0f;
+        doc->clearSelectionGain();
+        publishEnvelope();
+        waveform.repaint();
+        if (std::abs (db) < 0.05f)
+            return;
+        const auto& effects = builtInEffects();
+        for (size_t i = 0; i < effects.size(); ++i)
+            if (effects[i] != nullptr && effects[i]->getName() == "Gain")
+            {
+                runEffect ((int) i, { { "gain", db } }, false);
+                return;
+            }
+    };
     waveform.onEnvelopeChanging = [this] { publishEnvelope(); };
     waveform.onEnvelopeEdited = [this] (const juce::String& name, const Envelope& before)
     {

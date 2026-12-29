@@ -27,6 +27,11 @@ WaveformView::WaveformView()
     scrollBar.setWantsKeyboardFocus (false);
     addAndMakeVisible (scrollBar);
     setWantsKeyboardFocus (false);
+
+    gainBar.onChange = [this] (float db) { if (onSelectionGain) onSelectionGain (db); };
+    gainBar.onApply = [this] { if (onSelectionGainApply) onSelectionGainApply(); };
+    gainBar.onCancel = [this] { if (onSelectionGainCancel) onSelectionGainCancel(); };
+    addChildComponent (gainBar);
 }
 
 WaveformView::~WaveformView()
@@ -263,9 +268,43 @@ void WaveformView::repaintPlayhead (juce::int64 sample)
 
 // --- Painting ------------------------------------------------------------------------
 
+// Puts the volume bar over the visible part of the selection, near the top of the lanes, or
+// hides it (no selection, still dragging it out, envelope mode, or the file can't be edited).
+// Called from paint, which runs whenever the selection or the view changes.
+void WaveformView::layoutGainBar()
+{
+    const bool show = doc != nullptr && doc->isReady() && doc->hasSelection() && dragMode != DragMode::select
+                      && ! envelopeMode && canAdjustSelection != nullptr && canAdjustSelection();
+    if (! show)
+    {
+        if (gainBar.isVisible() && ! gainBar.isAdjusting())
+            gainBar.setVisible (false);
+        return;
+    }
+
+    const auto parts = doc->selections();
+    const auto x0 = juce::jmax ((float) wavesArea.getX(), xForSample ((double) parts.front().start));
+    const auto x1 = juce::jmin ((float) wavesArea.getRight(), xForSample ((double) parts.back().end));
+    if (x1 - x0 < 1.0f)
+    {
+        gainBar.setVisible (false);   // the selection is scrolled out of view
+        return;
+    }
+
+    const int w = juce::jmin (SelectionGainBar::preferredWidth, wavesArea.getWidth() - 16);
+    const int x = juce::jlimit (wavesArea.getX() + 8, wavesArea.getRight() - 8 - w, juce::roundToInt ((x0 + x1) * 0.5f) - w / 2);
+    const juce::Rectangle<int> bounds (x, wavesArea.getY() + 30, w, SelectionGainBar::preferredHeight);
+    if (gainBar.getBounds() != bounds)
+        gainBar.setBounds (bounds);
+    gainBar.showGain (doc->hasSelectionGain() ? doc->selectionGainDb : 0.0f);
+    if (! gainBar.isVisible())
+        gainBar.setVisible (true);
+}
+
 void WaveformView::paint (juce::Graphics& g)
 {
     g.fillAll (theme::windowBg);
+    layoutGainBar();
 
     if (doc == nullptr || ! doc->isReady())
     {
@@ -567,7 +606,7 @@ void WaveformView::paintLane (juce::Graphics& g, int channel, juce::Rectangle<in
     {
         // Filled min/max column per pixel, drawn with a vertical gradient (bright core, deeper edges).
         juce::Path normal, selected;
-        const auto& env = doc->envelope;
+        const auto env = doc->heardEnvelope();   // with a pending gain-bar change
         size_t envHint = 0;
         for (int x = clip.getX(); x < clip.getRight(); ++x)
         {
@@ -604,11 +643,12 @@ void WaveformView::paintLane (juce::Graphics& g, int channel, juce::Rectangle<in
         const auto first = juce::jmax<juce::int64> (0, sampleForX ((float) clip.getX()) - 2);
         const auto last  = juce::jmin<juce::int64> (n - 1, sampleForX ((float) clip.getRight()) + 2);
         const float* samples = data.buffer.getReadPointer (channel);
+        const auto heard = doc->heardEnvelope();
 
         juce::Path path;
         for (auto s = first; s <= last; ++s)
         {
-            const juce::Point<float> p (xForSample ((double) s), cy - samples[s] * doc->envelope.gainAt ((double) s) * half);
+            const juce::Point<float> p (xForSample ((double) s), cy - samples[s] * heard.gainAt ((double) s) * half);
             if (s == first) path.startNewSubPath (p);
             else            path.lineTo (p);
         }
@@ -1253,7 +1293,10 @@ void WaveformView::mouseUp (const juce::MouseEvent&)
         if (onCursorSet != nullptr)
             onCursorSet (dragAnchor);
     }
+    const bool selected = dragMode == DragMode::select;
     dragMode = DragMode::none;
+    if (selected)
+        repaint();   // shows the volume bar over the new selection
 }
 
 void WaveformView::mouseMove (const juce::MouseEvent& e)

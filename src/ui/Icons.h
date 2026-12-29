@@ -7,7 +7,8 @@ namespace pointwave
 enum class Icon
 {
     open, save, undo, redo, play, pause, stop, rewind, fastForward, toStart, toEnd, loop,
-    zoomIn, zoomOut, zoomFit, settings, spectrogram, waveform, multitrack, close, plus, envelope, render, record
+    zoomIn, zoomOut, zoomFit, settings, spectrogram, waveform, multitrack, close, plus, envelope, render, record,
+    check, volume
 };
 
 // Draws a line icon (rounded strokes, PointWave style) centred in 'area'.

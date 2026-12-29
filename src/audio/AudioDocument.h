@@ -58,7 +58,11 @@ struct AudioDocument
 
     // More selected parts besides selStart..selEnd (Ctrl+drag, Edit > Select > Silences), like
     // ocenaudio. Delete and effects work on all of them; other edits use selStart..selEnd.
-    struct Range { juce::int64 start = 0, end = 0; };
+    struct Range
+    {
+        juce::int64 start = 0, end = 0;
+        bool operator== (const Range&) const = default;
+    };
     std::vector<Range> extraSel;
     bool hasMultipleSelections() const noexcept { return hasSelection() && ! extraSel.empty(); }
 
@@ -94,6 +98,42 @@ struct AudioDocument
         selEnd = parts.front().end;
         extraSel.assign (parts.begin() + 1, parts.end());
     }
+    // A volume change for the selection from the gain bar over the waveform (like ocenaudio's):
+    // heard and drawn live, but not in the audio until it is applied (as Effects > Gain). It only
+    // counts while the selection and the audio are what they were when it was set, so selecting
+    // elsewhere or editing drops it by itself. Never saved or rendered.
+    float selectionGainDb = 0.0f;
+    std::vector<Range> selectionGainParts;
+    std::shared_ptr<const AudioData> selectionGainData;
+
+    void setSelectionGain (float db)
+    {
+        selectionGainDb = db;
+        selectionGainParts = selections();
+        selectionGainData = data;
+    }
+    void clearSelectionGain()
+    {
+        selectionGainDb = 0.0f;
+        selectionGainParts.clear();
+        selectionGainData = nullptr;
+    }
+    bool hasSelectionGain() const
+    {
+        return selectionGainDb != 0.0f && data != nullptr && selectionGainData == data && ! selectionGainParts.empty()
+               && selectionGainParts == selections();
+    }
+    // The envelope as heard: the file's envelope, with the pending selection gain if there is one.
+    Envelope heardEnvelope() const
+    {
+        if (! hasSelectionGain())
+            return envelope;
+        std::vector<std::pair<juce::int64, juce::int64>> ranges;
+        for (const auto& r : selectionGainParts)
+            ranges.emplace_back (r.start, r.end);
+        return envelope.withGainOver (ranges, juce::Decibels::decibelsToGain (selectionGainDb, -100.0f));
+    }
+
     juce::int64 getNumSamples() const     { return data ? data->numSamples : 0; }
     double getSampleRate() const          { return data ? data->sampleRate : 44100.0; }
 };

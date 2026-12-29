@@ -513,7 +513,7 @@ void MainComponent::stopPreview()
             panel->setPreviewing (false);
 }
 
-void MainComponent::runEffect (int effectIndex, const ParamValues& values)
+void MainComponent::runEffect (int effectIndex, const ParamValues& values, bool rememberValues)
 {
     const auto& effects = builtInEffects();
     auto doc = activeDocPtr();
@@ -522,7 +522,7 @@ void MainComponent::runEffect (int effectIndex, const ParamValues& values)
         return;
 
     const auto& fx = *effects[(size_t) effectIndex];
-    if (fx.hasDialog())
+    if (fx.hasDialog() && rememberValues)
         saveEffectValues (fx, values);
 
     if (engine.isPlaying())
@@ -729,7 +729,7 @@ void MainComponent::startSave (std::shared_ptr<AudioDocument> doc, juce::File ta
     doc->saveProgress = 0.0f;
     const auto data = doc->data;                  // immutable snapshot: edits can carry on meanwhile
     options.markers = doc->markers;              // written as WAV cue points
-    const auto envelope = envelopeOf (doc.get());  // written into the file (the open document keeps its envelope)
+    const auto envelope = savedEnvelopeOf (doc.get());  // written into the file (the open document keeps its envelope)
     const auto stateId = doc->history.currentId();
     juce::Component::SafePointer<MainComponent> safeThis (this);
     auto* cancelFlag = &shuttingDown;
@@ -946,10 +946,7 @@ void MainComponent::publishEnvelope()
     if (playingOther())
         return;   // the engine is playing another file
     auto* doc = activeDoc();
-    if (doc == nullptr || doc->envelope.isEmpty())
-        engine.setEnvelope (nullptr);
-    else
-        engine.setEnvelope (std::make_shared<const Envelope> (doc->envelope));
+    engine.setEnvelope (envelopeOf (doc));
 }
 
 void MainComponent::envelopeStateChanged (AudioDocument& doc)

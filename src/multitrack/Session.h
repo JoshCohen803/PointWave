@@ -3,6 +3,8 @@
 #include "audio/AudioData.h"
 #include "edit/Envelope.h"
 #include "audio/RecordInput.h"
+#include <atomic>
+#include <cstdint>
 
 namespace pointwave
 {
@@ -46,6 +48,17 @@ struct Clip
     juce::File file;
     juce::int64 fileOffset = 0;
     juce::Time fileTime;
+
+    // Identifies the clip while it is selected or dragged (clip indexes change as clips move and
+    // are sorted). Not saved. A copy keeps it (undo snapshots rely on that), so a copy that becomes
+    // a new clip in the session (paste, duplicate, split) gets a new one with renewId().
+    std::uint64_t id = newId();
+    static std::uint64_t newId() noexcept
+    {
+        static std::atomic<std::uint64_t> next { 1 };
+        return next++;
+    }
+    void renewId() noexcept { id = newId(); }
 
     static constexpr float minGainDb = -60.0f, maxGainDb = 24.0f;
     static constexpr double minLength = 0.01; // seconds: trimming stops here

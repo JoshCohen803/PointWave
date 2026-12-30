@@ -95,7 +95,10 @@ inline juce::File writeUserGuide (juce::ApplicationCommandManager& commands, con
 <h2>6. Multitrack</h2>
 <ul>
 <li>{viewMultitrack} switches to Multitrack ({viewWaveform} goes back). Drag files from the Files list onto the tracks, or use {multitrackSend} to add the current file.</li>
-<li>Drag clips to move them. Drag a clip's edges to trim it and the round corner handles to fade it; overlapping clips crossfade.</li>
+<li>Drag clips to move them (hold Alt to stop snapping, Shift to keep them on their tracks). Drag a clip's edges to trim it and the round corner handles to fade it; overlapping clips crossfade.</li>
+<li><b>Several clips:</b> Ctrl+click clips to add or remove them, or drag a box over empty space; {editSelectAll} selects every clip. Drag one of them and they all move; Ctrl+drag moves copies. {editCopy}, {editCut}, {editPaste}, {editDelete}, mute, lock and {clipProperties} work on all of them.</li>
+<li><b>Part of the mix:</b> drag along the ruler to select a time range. {editDelete}, {editCut} and {editCopy} then work on just that part of the selected clips (or of every clip if none is selected).</li>
+<li>The wheel scrolls in time and Ctrl+wheel zooms around the mouse. During playback the view scrolls smoothly with the playhead.</li>
 <li>{clipSplit} splits the clip at the cursor; {clipTrimStartToCursor} and {clipTrimEndToCursor} trim it to the cursor. {clipProperties} (or double-click) sets exact times, fades and volume.</li>
 <li>Each track has mute, solo, volume and pan. {navNextEdge} jumps between clip edges.</li>
 <li>Save the project with {fileSave} (a .pwsession file; it refers to your audio files). Render writes the mix exactly as you hear it.</li>

@@ -221,6 +221,7 @@ void MainComponent::addClip (Clip clip, int track, bool replaceUnder)
     }
 
     clip.start = juce::jmax (0.0, clip.start);
+    clip.renewId(); // a copy (paste, duplicate) must not share its original's id
 
     auto& t = session.tracks[(size_t) track];
     if (replaceUnder)
@@ -300,13 +301,25 @@ void MainComponent::sendToMultitrack()
 
 void MainComponent::deleteSelectedClip()
 {
+    // With a time range: just that part (of the selected clips, or of every unlocked clip).
+    if (multitrackView.hasTimeRange())
+    {
+        clearTimeRangeOfClips ("Delete Range");
+        return;
+    }
     if (! multitrackView.hasSelectedClip())
         return;
 
-    const auto ref = multitrackView.getSelectedClip();
-    pushSessionUndo ("Delete Clip");
-    auto& clips = session.tracks[(size_t) ref.track].clips;
-    clips.erase (clips.begin() + ref.clip);
+    pushSessionUndo (clipAction ("Delete"));
+    for (auto& track : session.tracks)
+    {
+        const auto before = track.clips.size();
+        track.clips.erase (std::remove_if (track.clips.begin(), track.clips.end(),
+                                           [this] (const Clip& c) { return multitrackView.isClipSelected (c); }),
+                           track.clips.end());
+        if (track.clips.size() != before)
+            updateAutoCrossfades (track);
+    }
     multitrackView.selectClip ({});
     multitrackView.sessionChanged();
     sessionEdited();

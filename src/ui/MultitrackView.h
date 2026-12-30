@@ -1,6 +1,7 @@
 #pragma once
 
 #include "multitrack/Session.h"
+#include <optional>
 #include "ui/IconButton.h"
 #include "ui/Theme.h"
 
@@ -16,7 +17,8 @@ namespace pointwave
 class MultitrackView final : public juce::Component,
                              public juce::DragAndDropTarget,
                              public juce::FileDragAndDropTarget,
-                             private juce::ScrollBar::Listener
+                             private juce::ScrollBar::Listener,
+                             private juce::Timer
 {
 public:
     explicit MultitrackView (Session& sessionToEdit);
@@ -67,17 +69,37 @@ public:
         bool fit = true;
         int scrollY = 0, selectedTrack = -1;
         ClipRef selected;
+        std::vector<std::uint64_t> selectedIds;
+        double rangeStart = 0.0, rangeEnd = 0.0;
     };
-    ViewState getViewState() const { return { viewStart, secondsPerPixel, cursor, fit, scrollY, selectedTrack, selected }; }
+    ViewState getViewState() const { return { viewStart, secondsPerPixel, cursor, fit, scrollY, selectedTrack, selected, selectedIds, rangeStart, rangeEnd }; }
     void setViewState (const ViewState& s)
     {
         viewStart = s.viewStart; secondsPerPixel = s.secondsPerPixel; cursor = s.cursor; fit = s.fit;
         scrollY = s.scrollY; selectedTrack = s.selectedTrack; selected = s.selected;
+        selectedIds = s.selectedIds; rangeStart = s.rangeStart; rangeEnd = s.rangeEnd;
+        stopAnimation();
         sessionChanged();
     }
     bool hasSelectedClip() const noexcept;
-    void selectClip (ClipRef ref);
+    void selectClip (ClipRef ref);   // just this clip (or none)
     int getSelectedTrack() const noexcept { return selectedTrack; }
+
+    // Several clips: Ctrl+click toggles, Shift+click adds, drag a box over empty space, Ctrl+A.
+    // getSelectedClip() is the one clicked last (Properties, trims and volume points use it).
+    std::vector<ClipRef> getSelectedClips() const;   // in track and time order
+    int numSelectedClips() const { return (int) getSelectedClips().size(); }
+    bool isClipSelected (const Clip&) const;
+    void selectClips (const std::vector<ClipRef>& refs);   // the last one becomes the main one
+    void selectAllClips();
+
+    // A time range (drag along the ruler): copy, cut and delete then work on that part of the
+    // clips. Empty when rangeEnd <= rangeStart.
+    bool hasTimeRange() const noexcept { return rangeEnd > rangeStart; }
+    double getRangeStart() const noexcept { return rangeStart; }
+    double getRangeEnd() const noexcept { return rangeEnd; }
+    void setTimeRange (double start, double end);
+    void clearTimeRange();
 
     std::function<void (double seconds)> onCursorSet;
     std::function<void (const juce::String& actionName)> onBeginEdit;
@@ -139,6 +161,14 @@ private:
     friend class TrackHeader;
 
     void scrollBarMoved (juce::ScrollBar*, double newRangeStart) override;
+    void timerCallback() override;
+    void stopAnimation();
+    void userScrolled();            // the view was moved by hand: stop following playback for now
+    void syncSelection();           // after clips moved or went: drop missing ids, find the main clip again
+    ClipRef findClipById (std::uint64_t id) const;
+    void dragGroup (const juce::MouseEvent&);
+    void dragMarquee (const juce::MouseEvent&);
+    void autoScrollForDrag();
 
     void removeTrack (int index);
     void rebuildHeaders();
@@ -154,8 +184,11 @@ private:
     ClipRef clipAt (juce::Point<int>) const;
     double snap (double start, double length, ClipRef moving) const;
     double snapPoint (double seconds, ClipRef moving) const;
+    // Snaps a start (and its end, start + length) to clip edges, the cursor and zero, ignoring the
+    // clips with these ids (the ones being moved). Sets snappedAt to the edge it caught, or -1.
+    double snapIgnoring (double start, double length, const std::vector<std::uint64_t>& ignore, double& snappedAt) const;
 
-    enum class DragMode { none, move, trimStart, trimEnd, fadeIn, fadeOut, envelopePoint, pan, scrub, marker };
+    enum class DragMode { none, move, trimStart, trimEnd, fadeIn, fadeOut, envelopePoint, pan, range, marquee, marker };
     struct Hit
     {
         ClipRef ref;
@@ -209,6 +242,34 @@ private:
     double cursor = 0.0, playhead = -1.0;
     ClipRef selected;
     int selectedTrack = -1;
+    std::vector<std::uint64_t> selectedIds;   // every selected clip, the main one (selected) included
+    double rangeStart = 0.0, rangeEnd = 0.0, rangeAnchor = 0.0;
+
+    // Box selection over empty space.
+    juce::Rectangle<int> marquee;
+    double marqueeT0 = 0.0;        // where the box started, in seconds and content pixels (survives scrolling)
+    int marqueeY0 = 0;
+    std::vector<std::uint64_t> marqueeBase;   // what was selected before (Ctrl/Shift adds to it)
+
+    // Moving several clips: copies of them as they were, on their tracks, and the ids they have
+    // in the session while dragged (new ones when Ctrl+drag copies).
+    struct GroupClip { int track; Clip clip; };
+    std::vector<GroupClip> group;
+    std::vector<std::uint64_t> groupIds;
+    double groupStart0 = 0.0;      // the main clip's start when the drag began
+    int groupTrack0 = 0, groupTrackDelta = 0;
+    bool groupCopy = false;
+    ClipRef pressed;               // the clip the mouse went down on
+    bool pressedWasSelected = false;
+    juce::ModifierKeys pressMods;
+    double snapLine = -1.0;        // the edge a dragged clip snapped to (drawn as a line)
+    std::optional<juce::MouseEvent> lastDrag;   // for scrolling along while the mouse rests at an edge
+
+    // Smooth scrolling and zooming (mouse wheel), eased towards a target each frame.
+    bool scrollAnimating = false, zoomAnimating = false;
+    double targetViewStart = 0.0, targetSecondsPerPixel = 0.05, zoomAnchorSeconds = 0.0;
+    float zoomAnchorX = 0.0f;
+    bool followSuspended = false;  // scrolled away by hand while playing: don't pull the view back
 
     // Clip dragging: moving, trimming either end, or setting a fade.
     DragMode dragMode = DragMode::none;

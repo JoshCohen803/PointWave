@@ -102,6 +102,7 @@ int splitClip (Track& track, int clipIndex, double seconds)
         return -1;
 
     auto right = clip;
+    right.renewId();
     right.start = clip.start + (double) at / clip.rate();
     right.sourceStart = clip.sourceStart + at;
     right.sourceLength = clip.playSamples() - at;

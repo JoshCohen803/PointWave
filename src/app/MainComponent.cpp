@@ -795,6 +795,12 @@ void MainComponent::goTo (juce::int64 sample)
 
 void MainComponent::selectAll()
 {
+    if (multitrack)
+    {
+        multitrackView.selectAllClips();
+        return;
+    }
+
     auto* doc = activeDoc();
     if (doc == nullptr || ! doc->isReady())
         return;
@@ -814,6 +820,7 @@ void MainComponent::selectNone()
     if (multitrack)
     {
         multitrackView.selectClip ({});
+        multitrackView.clearTimeRange();
         return;
     }
 
@@ -1547,26 +1554,26 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case CommandIDs::editCut:
             info.setInfo ("Cut", "Cut the selection (or the selected clip) to the clipboard", "Edit", 0);
             info.addDefaultKeypress ('x', ctrl);
-            info.setActive (multitrack ? multitrackView.hasSelectedClip() : (canEdit() && activeDoc()->hasSelection()));
+            info.setActive (multitrack ? (multitrackView.hasSelectedClip() || multitrackView.hasTimeRange()) : (canEdit() && activeDoc()->hasSelection()));
             break;
 
         case CommandIDs::editCopy:
             info.setInfo ("Copy", "Copy the selection (or the selected clip) to the clipboard", "Edit", 0);
             info.addDefaultKeypress ('c', ctrl);
-            info.setActive (multitrack ? multitrackView.hasSelectedClip() : (ready && activeDoc()->hasSelection()));
+            info.setActive (multitrack ? (multitrackView.hasSelectedClip() || multitrackView.hasTimeRange()) : (ready && activeDoc()->hasSelection()));
             break;
 
         case CommandIDs::editPaste:
             info.setInfo ("Paste", "Insert the clipboard at the cursor, or replace the selection", "Edit", 0);
             info.addDefaultKeypress ('v', ctrl);
-            info.setActive (multitrack ? clipClipboard.has_value() : (canEdit() && clipboard.has_value()));
+            info.setActive (multitrack ? ! clipClipboard.empty() : (canEdit() && clipboard.has_value()));
             break;
 
         case CommandIDs::editDelete:
             info.setInfo ("Delete", "Delete the selection (or the selected clip)", "Edit", 0);
             info.addDefaultKeypress (juce::KeyPress::deleteKey, 0);
             info.addDefaultKeypress (juce::KeyPress::backspaceKey, 0);
-            info.setActive (multitrack ? multitrackView.hasSelectedClip() : (canEdit() && activeDoc()->hasSelection()));
+            info.setActive (multitrack ? (multitrackView.hasSelectedClip() || multitrackView.hasTimeRange()) : (canEdit() && activeDoc()->hasSelection()));
             break;
 
         case CommandIDs::editTrim:
@@ -1595,9 +1602,9 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             break;
 
         case CommandIDs::editSelectAll:
-            info.setInfo ("Select All", "Select the whole file", "Edit", 0);
+            info.setInfo (multitrack ? "Select All Clips" : "Select All", multitrack ? "Select every clip in the project" : "Select the whole file", "Edit", 0);
             info.addDefaultKeypress ('a', ctrl);
-            info.setActive (ready);
+            info.setActive (multitrack ? session.hasClips() : ready);
             break;
 
         case CommandIDs::editSelectNone:
@@ -1640,7 +1647,7 @@ void MainComponent::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case CommandIDs::viewZoomSelection:
             info.setInfo ("Zoom to Selection", "Fit the selection (or the selected clip) to the window", "View", 0);
             info.addDefaultKeypress ('/', ctrl);
-            info.setActive (multitrack ? multitrackView.hasSelectedClip() : (ready && activeDoc()->hasSelection()));
+            info.setActive (multitrack ? (multitrackView.hasSelectedClip() || multitrackView.hasTimeRange()) : (ready && activeDoc()->hasSelection()));
             break;
 
         case CommandIDs::viewPageBack:
@@ -2093,14 +2100,20 @@ bool MainComponent::perform (const InvocationInfo& invocation)
             return true;
         case CommandIDs::clipMute:
             if (auto* c = selectedClip())
-                editSelectedClip (c->mute ? "Unmute Clip" : "Mute Clip", [] (Clip& clip) { clip.mute = ! clip.mute; });
+            {
+                const bool on = ! c->mute; // all the selected clips follow the clicked one
+                editSelectedClip (clipAction (on ? "Mute" : "Unmute"), [on] (Clip& clip) { clip.mute = on; });
+            }
             return true;
         case CommandIDs::clipLock:
             if (auto* c = selectedClip())
-                editSelectedClip (c->locked ? "Unlock Clip" : "Lock Clip", [] (Clip& clip) { clip.locked = ! clip.locked; });
+            {
+                const bool on = ! c->locked;
+                editSelectedClip (clipAction (on ? "Lock" : "Unlock"), [on] (Clip& clip) { clip.locked = on; });
+            }
             return true;
         case CommandIDs::clipNormalize:
-            editSelectedClip ("Normalize Clip", [] (Clip& clip)
+            editSelectedClip (clipAction ("Normalize"), [] (Clip& clip)
             {
                 if (const auto peak = clipPeak (clip); peak > 0.0f)
                     clip.gainDb = (float) juce::jlimit ((double) Clip::minGainDb, (double) Clip::maxGainDb, -20.0 * std::log10 ((double) peak));
@@ -2138,8 +2151,19 @@ bool MainComponent::perform (const InvocationInfo& invocation)
         case CommandIDs::viewZoomSelection:
             if (multitrack)
             {
-                if (auto* c = selectedClip())
-                    multitrackView.zoomToRange (c->start, c->end());
+                if (multitrackView.hasTimeRange())
+                    multitrackView.zoomToRange (multitrackView.getRangeStart(), multitrackView.getRangeEnd());
+                else if (const auto refs = multitrackView.getSelectedClips(); ! refs.empty())
+                {
+                    double from = std::numeric_limits<double>::max(), to = 0.0;
+                    for (const auto& r : refs)
+                    {
+                        const auto& c = session.tracks[(size_t) r.track].clips[(size_t) r.clip];
+                        from = juce::jmin (from, c.start);
+                        to = juce::jmax (to, c.end());
+                    }
+                    multitrackView.zoomToRange (from, to);
+                }
             }
             else
             {

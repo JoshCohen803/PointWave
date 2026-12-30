@@ -250,6 +250,10 @@ int runMultitrackTests()
             const auto& b = s.tracks[0].clips[1];
             check (std::abs (a.end() - 2.0) < 1e-9 && std::abs (b.start - 2.0) < 1e-9 && b.sourceStart == a.sourceStart + a.playSamples(),
                    "the parts meet at the split");
+            check (a.id != b.id, "the right part gets a new id");
+            auto copy = a;
+            copy.renewId();
+            check (copy.id != a.id && copy.id != b.id, "a renewed copy has an id of its own");
             mix = renderMixdown (s);
             float worst = 0.0f;
             for (int i = 0; i < (int) before->numSamples; ++i)
@@ -356,6 +360,7 @@ int runMultitrackTests()
         check (t.clips.size() == 2 && near ((float) t.clips[0].end(), 3.0f) && near ((float) t.clips[1].start, 5.0f)
                    && near ((float) t.clips[1].end(), 10.0f),
                "a take inside a clip splits it (0-3 and 5-10 left)");
+        check (t.clips.size() == 2 && t.clips[0].id != t.clips[1].id, "the two parts have their own ids (selection tells them apart)");
 
         // Clips across the edges are trimmed; one inside goes.
         auto u = track (constant (44100.0, 1, 2.0, 0.5f), 0.0);     // 0-2

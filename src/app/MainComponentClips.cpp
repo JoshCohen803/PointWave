@@ -2,6 +2,7 @@
 #include "app/CommandIDs.h"
 #include "multitrack/SessionFile.h"
 #include "ui/ClipPropertiesDialog.h"
+#include "ui/MultiClipPropertiesDialog.h"
 
 // Multitrack clip editing (split, trim to cursor, properties, copy and paste...) and projects
 // (new, recent).
@@ -22,34 +23,58 @@ void MainComponent::reselectClip (int track, const Clip& clip)
     multitrackView.selectClip (index >= 0 ? MultitrackView::ClipRef { track, index } : MultitrackView::ClipRef {});
 }
 
+void MainComponent::selectClipsById (const std::vector<std::uint64_t>& ids)
+{
+    // The last id becomes the main clip.
+    std::vector<MultitrackView::ClipRef> refs;
+    for (const auto id : ids)
+        for (int t = 0; t < (int) session.tracks.size(); ++t)
+            for (int c = 0; c < (int) session.tracks[(size_t) t].clips.size(); ++c)
+                if (session.tracks[(size_t) t].clips[(size_t) c].id == id)
+                    refs.push_back ({ t, c });
+    multitrackView.sessionChanged();
+    multitrackView.selectClips (refs);
+}
+
+juce::String MainComponent::clipAction (const juce::String& verb) const
+{
+    return verb + (multitrackView.numSelectedClips() > 1 ? " Clips" : " Clip");
+}
+
 void MainComponent::editSelectedClip (const juce::String& actionName, const std::function<void (Clip&)>& change)
 {
-    auto* clip = selectedClip();
-    if (clip == nullptr)
+    const auto refs = multitrackView.getSelectedClips();
+    if (refs.empty())
         return;
 
-    const auto ref = multitrackView.getSelectedClip();
     pushSessionUndo (actionName);
-    change (*clip);
-    const auto changed = *clip;
-    auto& track = session.tracks[(size_t) ref.track];
-    sortClips (track);
-    updateAutoCrossfades (track);
-    reselectClip (ref.track, changed);
+    std::vector<bool> touched (session.tracks.size(), false);
+    for (const auto& ref : refs)
+    {
+        change (session.tracks[(size_t) ref.track].clips[(size_t) ref.clip]);
+        touched[(size_t) ref.track] = true;
+    }
+    for (size_t t = 0; t < touched.size(); ++t)
+        if (touched[t])
+        {
+            sortClips (session.tracks[t]);
+            updateAutoCrossfades (session.tracks[t]);
+        }
+    multitrackView.sessionChanged(); // the selection follows the clips (by id)
     sessionEdited();
 }
 
 void MainComponent::splitClipsAt (double seconds)
 {
-    // The selected clip if it's under the cursor; otherwise every clip there.
+    // The selected clips under the cursor; if none are, every clip there.
     std::vector<MultitrackView::ClipRef> targets;
     const auto contains = [seconds] (const Clip& c) { return seconds > c.start && seconds < c.end(); };
 
-    if (auto* clip = selectedClip(); clip != nullptr && contains (*clip))
-    {
-        targets.push_back (multitrackView.getSelectedClip());
-    }
-    else
+    for (const auto& ref : multitrackView.getSelectedClips())
+        if (contains (session.tracks[(size_t) ref.track].clips[(size_t) ref.clip]))
+            targets.push_back (ref);
+
+    if (targets.empty())
     {
         for (int t = 0; t < (int) session.tracks.size(); ++t)
             for (int c = 0; c < (int) session.tracks[(size_t) t].clips.size(); ++c)
@@ -63,21 +88,31 @@ void MainComponent::splitClipsAt (double seconds)
     pushSessionUndo ("Split");
     // Later clips first, so earlier indexes stay valid.
     std::sort (targets.begin(), targets.end(), [] (auto a, auto b) { return a.track != b.track ? a.track > b.track : a.clip > b.clip; });
-    const auto selectedRef = multitrackView.getSelectedClip();
-    std::optional<std::pair<int, Clip>> select;
+    std::vector<std::uint64_t> rightParts;
+    std::uint64_t mainRight = 0;
+    const auto mainRef = multitrackView.getSelectedClip();
     for (const auto& ref : targets)
     {
         auto& track = session.tracks[(size_t) ref.track];
+        const bool wasSelected = multitrackView.isClipSelected (track.clips[(size_t) ref.clip]);
         if (const int right = splitClip (track, ref.clip, seconds); right >= 0)
         {
-            if (ref == selectedRef)
-                select = std::pair { ref.track, track.clips[(size_t) right] };
+            // The selection moves on to the parts after the cursor.
+            if (wasSelected)
+            {
+                if (ref == mainRef)
+                    mainRight = track.clips[(size_t) right].id;
+                else
+                    rightParts.push_back (track.clips[(size_t) right].id);
+            }
             updateAutoCrossfades (track);
         }
     }
 
-    if (select)
-        reselectClip (select->first, select->second);
+    if (mainRight != 0)
+        rightParts.push_back (mainRight);
+    if (! rightParts.empty())
+        selectClipsById (rightParts);
     else
         multitrackView.sessionChanged();
     sessionEdited();
@@ -85,13 +120,19 @@ void MainComponent::splitClipsAt (double seconds)
 
 void MainComponent::trimSelectedClipToCursor (bool start)
 {
-    auto* clip = selectedClip();
+    // Every selected clip the cursor is inside.
     const auto at = multitrackView.getCursor();
-    if (clip == nullptr || clip->locked || at <= clip->start || at >= clip->end())
+    bool any = false;
+    for (const auto& ref : multitrackView.getSelectedClips())
+        if (const auto& c = session.tracks[(size_t) ref.track].clips[(size_t) ref.clip]; ! c.locked && at > c.start && at < c.end())
+            any = true;
+    if (! any)
         return;
 
-    editSelectedClip (start ? "Trim Clip Start" : "Trim Clip End", [at, start] (Clip& c)
+    editSelectedClip (start ? clipAction ("Trim Start of") : clipAction ("Trim End of"), [at, start] (Clip& c)
     {
+        if (c.locked || at <= c.start || at >= c.end())
+            return;
         if (start)
             trimClipStart (c, at);
         else
@@ -101,6 +142,17 @@ void MainComponent::trimSelectedClipToCursor (bool start)
 
 void MainComponent::showClipProperties()
 {
+    if (multitrackView.numSelectedClips() > 1)
+    {
+        juce::Component::SafePointer<MainComponent> safeThis (this);
+        MultiClipPropertiesDialog::show (multitrackView.numSelectedClips(), this, [safeThis] (const MultiClipPropertiesDialog::Changes& changes)
+        {
+            if (auto* self = safeThis.getComponent(); self != nullptr && self->multitrackView.hasSelectedClip())
+                self->editSelectedClip ("Clip Properties", [changes] (Clip& c) { changes.applyTo (c); });
+        });
+        return;
+    }
+
     auto* clip = selectedClip();
     if (clip == nullptr)
         return;
@@ -137,23 +189,148 @@ void MainComponent::showClipProperties()
 
 void MainComponent::duplicateSelectedClip()
 {
-    auto* clip = selectedClip();
-    if (clip == nullptr)
+    const auto refs = multitrackView.getSelectedClips();
+    if (refs.empty())
         return;
 
-    auto copy = *clip;
-    copy.start = clip->end();
-    copy.locked = false;
-    copy.fadeInAuto = copy.fadeOutAuto = false;
-    addClip (std::move (copy), multitrackView.getSelectedClip().track);
+    // The copies go right after the selection as a whole, each on its own clip's track.
+    double first = std::numeric_limits<double>::max(), last = 0.0;
+    for (const auto& r : refs)
+    {
+        const auto& c = session.tracks[(size_t) r.track].clips[(size_t) r.clip];
+        first = juce::jmin (first, c.start);
+        last = juce::jmax (last, c.end());
+    }
+
+    pushSessionUndo (clipAction ("Duplicate"));
+    const auto mainId = selectedClip() != nullptr ? selectedClip()->id : 0;
+    std::vector<std::uint64_t> copies;
+    std::uint64_t mainCopy = 0;
+    std::vector<std::pair<int, Clip>> added;
+    for (const auto& r : refs)
+    {
+        auto copy = session.tracks[(size_t) r.track].clips[(size_t) r.clip];
+        const bool isMain = copy.id == mainId;
+        copy.renewId();
+        copy.start += last - first;
+        copy.locked = false;
+        copy.fadeInAuto = copy.fadeOutAuto = false;
+        (isMain ? mainCopy : copies.emplace_back()) = copy.id;
+        added.emplace_back (r.track, std::move (copy));
+    }
+    for (auto& [t, c] : added)
+        session.tracks[(size_t) t].clips.push_back (std::move (c));
+    for (auto& track : session.tracks)
+    {
+        sortClips (track);
+        updateAutoCrossfades (track);
+    }
+    if (mainCopy != 0)
+        copies.push_back (mainCopy);
+    selectClipsById (copies);
+    sessionEdited();
+}
+
+void MainComponent::copyTimeRange()
+{
+    // The parts of the clips inside the range: of the selected clips, or of every clip.
+    const auto from = multitrackView.getRangeStart(), to = multitrackView.getRangeEnd();
+    const bool onlySelected = multitrackView.hasSelectedClip();
+    std::vector<ClipboardClip> copied;
+    int firstTrack = -1;
+    for (int t = 0; t < (int) session.tracks.size(); ++t)
+        for (const auto& c : session.tracks[(size_t) t].clips)
+        {
+            if (c.end() <= from || c.start >= to || (onlySelected && ! multitrackView.isClipSelected (c)))
+                continue;
+            auto part = c;
+            if (part.end() > to)
+                trimClipEnd (part, to);
+            if (part.start < from)
+                trimClipStart (part, from);
+            part.start -= from; // relative to the range: a gap at its start is kept
+            if (firstTrack < 0)
+                firstTrack = t;
+            copied.push_back ({ t - firstTrack, std::move (part) });
+        }
+    if (! copied.empty())
+        clipClipboard = std::move (copied);
+}
+
+bool MainComponent::clearTimeRangeOfClips (const juce::String& actionName)
+{
+    // Takes the range out of the selected clips (all of them, locked too, since they were
+    // chosen), or with none selected out of every unlocked clip. Clips are cut at the range's
+    // edges; nothing after it moves.
+    const auto from = multitrackView.getRangeStart(), to = multitrackView.getRangeEnd();
+    const bool onlySelected = multitrackView.hasSelectedClip();
+    const auto affected = [&] (const Clip& c)
+    {
+        return c.end() > from && c.start < to && (onlySelected ? multitrackView.isClipSelected (c) : ! c.locked);
+    };
+
+    bool any = false;
+    for (const auto& track : session.tracks)
+        any = any || std::any_of (track.clips.begin(), track.clips.end(), affected);
+    if (! any)
+        return false;
+
+    pushSessionUndo (actionName);
+    for (auto& track : session.tracks)
+    {
+        Track part;
+        for (auto it = track.clips.begin(); it != track.clips.end();)
+        {
+            if (affected (*it))
+            {
+                part.clips.push_back (std::move (*it));
+                it = track.clips.erase (it);
+            }
+            else
+                ++it;
+        }
+        if (part.clips.empty())
+            continue;
+        clearRange (part, from, to);
+        for (auto& c : part.clips)
+            track.clips.push_back (std::move (c));
+        sortClips (track);
+        updateAutoCrossfades (track);
+    }
+    multitrackView.sessionChanged();
+    sessionEdited();
+    return true;
 }
 
 void MainComponent::copySelectedClip (bool cut)
 {
-    auto* clip = selectedClip();
-    if (clip == nullptr)
+    if (multitrackView.hasTimeRange())
+    {
+        copyTimeRange();
+        if (cut)
+            clearTimeRangeOfClips ("Cut");
+        commands.commandStatusChanged();
         return;
-    clipClipboard = *clip;
+    }
+
+    const auto refs = multitrackView.getSelectedClips();
+    if (refs.empty())
+        return;
+
+    double first = std::numeric_limits<double>::max();
+    for (const auto& r : refs)
+        first = juce::jmin (first, session.tracks[(size_t) r.track].clips[(size_t) r.clip].start);
+
+    clipClipboard.clear();
+    int firstTrack = refs.front().track;
+    for (const auto& r : refs)
+        firstTrack = juce::jmin (firstTrack, r.track);
+    for (const auto& r : refs)
+    {
+        auto c = session.tracks[(size_t) r.track].clips[(size_t) r.clip];
+        c.start -= first;
+        clipClipboard.push_back ({ r.track - firstTrack, std::move (c) });
+    }
     if (cut)
         deleteSelectedClip();
     commands.commandStatusChanged();
@@ -161,14 +338,46 @@ void MainComponent::copySelectedClip (bool cut)
 
 void MainComponent::pasteClip()
 {
-    if (! clipClipboard)
+    if (clipClipboard.empty())
         return;
-    auto clip = *clipClipboard;
-    clip.start = multitrackView.getCursor();
-    clip.locked = false;
-    clip.fadeInAuto = clip.fadeOutAuto = false;
-    const int track = multitrackView.hasSelectedClip() ? multitrackView.getSelectedClip().track : multitrackView.getSelectedTrack();
-    addClip (std::move (clip), track);
+
+    // At the cursor; the first track of what was copied goes on the selected track, the
+    // others below it as they were (new tracks if there aren't enough).
+    const auto at = multitrackView.getCursor();
+    int base = multitrackView.hasSelectedClip() ? multitrackView.getSelectedClip().track : multitrackView.getSelectedTrack();
+    if (base < 0)
+        base = 0;
+
+    pushSessionUndo (clipClipboard.size() > 1 ? "Paste Clips" : "Paste Clip");
+    if (session.sampleRate <= 0.0 || ! session.hasClips())
+        session.sampleRate = clipClipboard.front().clip.data->sampleRate;
+
+    std::vector<std::uint64_t> pasted;
+    for (const auto& item : clipClipboard)
+    {
+        const int t = base + item.trackOffset;
+        while ((int) session.tracks.size() <= t)
+        {
+            Track track;
+            track.name = session.newTrackName();
+            session.tracks.push_back (std::move (track));
+        }
+        auto clip = item.clip;
+        clip.renewId();
+        clip.start = juce::jmax (0.0, at + clip.start);
+        clip.locked = false;
+        clip.fadeInAuto = clip.fadeOutAuto = false;
+        pasted.push_back (clip.id);
+        session.tracks[(size_t) t].clips.push_back (std::move (clip));
+    }
+    for (auto& track : session.tracks)
+    {
+        sortClips (track);
+        updateAutoCrossfades (track);
+    }
+    multitrackView.clearTimeRange();
+    selectClipsById (pasted);
+    sessionEdited();
 }
 
 void MainComponent::insertFileAtCursor()
@@ -220,8 +429,17 @@ void MainComponent::showClipMenu (MultitrackView::ClipRef ref, double seconds)
         menu.addCommandItem (&commands, CommandIDs::clipMute);
         menu.addCommandItem (&commands, CommandIDs::clipLock);
         menu.addCommandItem (&commands, CommandIDs::clipNormalize);
-        menu.addItem (resetVolume, "Reset Volume to 0 dB", std::abs (clip.gainDb) > 0.0f);
-        menu.addItem (removeFades, "Remove Fades", clip.fadeIn > 0.0 || clip.fadeOut > 0.0);
+        // On every selected clip (the right-clicked one is among them).
+        bool anyVolume = false, anyFades = false;
+        for (const auto& r : multitrackView.getSelectedClips())
+        {
+            const auto& c = session.tracks[(size_t) r.track].clips[(size_t) r.clip];
+            anyVolume = anyVolume || std::abs (c.gainDb) > 0.0f;
+            anyFades = anyFades || c.fadeIn > 0.0 || c.fadeOut > 0.0;
+        }
+        const int n = multitrackView.numSelectedClips();
+        menu.addItem (resetVolume, n > 1 ? "Reset Volume of " + juce::String (n) + " Clips to 0 dB" : juce::String ("Reset Volume to 0 dB"), anyVolume);
+        menu.addItem (removeFades, n > 1 ? "Remove Fades from " + juce::String (n) + " Clips" : juce::String ("Remove Fades"), anyFades);
         menu.addCommandItem (&commands, CommandIDs::viewEnvelope);
         menu.addCommandItem (&commands, CommandIDs::clipClearEnvelope);
         menu.addSeparator();
@@ -236,6 +454,14 @@ void MainComponent::showClipMenu (MultitrackView::ClipRef ref, double seconds)
         menu.addCommandItem (&commands, CommandIDs::clipInsertFile);
         menu.addSeparator();
         menu.addCommandItem (&commands, CommandIDs::clipSplit);
+        menu.addCommandItem (&commands, CommandIDs::editSelectAll);
+        if (multitrackView.hasTimeRange())
+        {
+            menu.addSeparator();
+            menu.addCommandItem (&commands, CommandIDs::editCut);
+            menu.addCommandItem (&commands, CommandIDs::editCopy);
+            menu.addCommandItem (&commands, CommandIDs::editDelete);
+        }
     }
 
     juce::Component::SafePointer<MainComponent> safeThis (this);
@@ -247,9 +473,9 @@ void MainComponent::showClipMenu (MultitrackView::ClipRef ref, double seconds)
         switch (result)
         {
             case splitHere:   self->splitClipsAt (seconds); break;
-            case resetVolume: self->editSelectedClip ("Reset Clip Volume", [] (Clip& c) { c.gainDb = 0.0f; }); break;
+            case resetVolume: self->editSelectedClip (self->clipAction ("Reset Volume of"), [] (Clip& c) { c.gainDb = 0.0f; }); break;
             case removeFades:
-                self->editSelectedClip ("Remove Fades", [] (Clip& c)
+                self->editSelectedClip (self->clipAction ("Remove Fades from"), [] (Clip& c)
                 {
                     c.fadeIn = c.fadeOut = 0.0;
                     c.fadeInAuto = c.fadeOutAuto = false;
@@ -546,7 +772,7 @@ void MainComponent::navigate (juce::CommandID command, bool bigStep)
             if (clip == nullptr || clip->locked)
                 break;
             const double amount = (bigStep ? 0.1 : 0.01) * (command == CommandIDs::clipNudgeLeft ? -1.0 : 1.0);
-            editSelectedClip ("Nudge Clip", [amount] (Clip& c) { c.start = juce::jmax (0.0, c.start + amount); });
+            editSelectedClip (clipAction ("Nudge"), [amount] (Clip& c) { if (! c.locked) c.start = juce::jmax (0.0, c.start + amount); });
             break;
         }
 

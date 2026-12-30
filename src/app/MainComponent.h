@@ -277,7 +277,12 @@ private:
 
     // Clip editing and projects (MainComponentClips.cpp)
     Clip* selectedClip();
+    // Applies change to every selected clip (one undo step).
     void editSelectedClip (const juce::String& actionName, const std::function<void (Clip&)>& change);
+    juce::String clipAction (const juce::String& verb) const; // "Mute Clip" or "Mute Clips"
+    void selectClipsById (const std::vector<std::uint64_t>& ids);
+    bool clearTimeRangeOfClips (const juce::String& actionName); // delete the range from the selected (or all unlocked) clips
+    void copyTimeRange();
     void reselectClip (int track, const Clip& clip);
     void splitClipsAt (double seconds);
     void trimSelectedClipToCursor (bool start);
@@ -299,7 +304,9 @@ private:
     juce::String projectName() const;
     void addRecentSession (const juce::File& file);
     void addRecentSessionsMenu (juce::PopupMenu& menu);
-    std::optional<Clip> clipClipboard;
+    // Copied clips: their track relative to the first one and their start relative to the earliest.
+    struct ClipboardClip { int trackOffset = 0; Clip clip; };
+    std::vector<ClipboardClip> clipClipboard;
     void navigate (juce::CommandID command, bool bigStep);
 
     void save (std::shared_ptr<AudioDocument> doc, std::function<void (bool)> onDone = {});

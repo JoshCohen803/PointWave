@@ -7,7 +7,8 @@ namespace pointwave
 namespace
 {
 constexpr int rulerHeight = 28, scrollSize = 12;
-constexpr float snapPixels = 8.0f;
+constexpr float snapPixels = 6.0f;   // gentle: a clip only catches an edge when it is really close
+constexpr int dragThreshold = 5;     // pixels before a press becomes a drag (so clicks never nudge a clip)
 constexpr float titleHeight = 23.0f;
 
 juce::String gainText (double db)
@@ -339,9 +340,7 @@ MultitrackView::~MultitrackView()
 void MultitrackView::sessionChanged()
 {
     hover = {};
-    if (selected.track >= (int) session.tracks.size()
-        || (selected.track >= 0 && selected.clip >= (int) session.tracks[(size_t) selected.track].clips.size()))
-        selected = {};
+    syncSelection();
     if (selectedTrack >= (int) session.tracks.size())
         selectedTrack = (int) session.tracks.size() - 1;
 
@@ -475,10 +474,12 @@ void MultitrackView::updateScrollBars()
 
 void MultitrackView::scrollBarMoved (juce::ScrollBar* bar, double newRangeStart)
 {
+    stopAnimation();
     if (bar == &hScroll)
     {
         viewStart = newRangeStart;
         fit = false;
+        userScrolled();
     }
     else
     {
@@ -493,6 +494,7 @@ void MultitrackView::scrollBarMoved (juce::ScrollBar* bar, double newRangeStart)
 
 void MultitrackView::zoomIn()
 {
+    stopAnimation();
     const auto centre = playhead >= 0.0 ? playhead : cursor;
     const auto x = juce::jlimit ((float) lanesArea.getX(), (float) lanesArea.getRight(), xForSeconds (centre));
     secondsPerPixel *= 0.5;
@@ -505,6 +507,7 @@ void MultitrackView::zoomIn()
 
 void MultitrackView::zoomOut()
 {
+    stopAnimation();
     const auto centre = playhead >= 0.0 ? playhead : cursor;
     const auto x = juce::jlimit ((float) lanesArea.getX(), (float) lanesArea.getRight(), xForSeconds (centre));
     secondsPerPixel *= 2.0;
@@ -519,6 +522,7 @@ void MultitrackView::zoomOut()
 
 void MultitrackView::zoomToFit()
 {
+    stopAnimation();
     fit = true;
     secondsPerPixel = fitSecondsPerPixel();
     viewStart = 0.0;
@@ -529,6 +533,7 @@ void MultitrackView::zoomToFit()
 
 void MultitrackView::zoomToRange (double start, double end)
 {
+    stopAnimation();
     if (end <= start)
         return;
     const auto span = end - start;
@@ -615,6 +620,8 @@ void MultitrackView::selectTrack (int index)
 
 void MultitrackView::scrollByPages (double pages)
 {
+    stopAnimation();
+    userScrolled();
     viewStart += pages * secondsPerPixel * lanesArea.getWidth();
     fit = false;
     clampView();
@@ -630,6 +637,7 @@ void MultitrackView::ensureVisible (double seconds)
     {
         // Just past an edge (stepping with the arrow keys): slide along, keeping a margin, so
         // the view moves with the cursor instead of jumping a screen. Further away: centre it.
+        stopAnimation();
         const auto before = viewStart;
         if (seconds < viewStart && seconds > viewStart - visible)
             viewStart = seconds - margin;
@@ -653,14 +661,37 @@ void MultitrackView::setPlayhead (double seconds)
         return;
 
     playhead = seconds;
-
-    // Page along with playback, like the waveform view.
-    const auto visible = secondsPerPixel * lanesArea.getWidth();
-    if (seconds >= 0.0 && (seconds > viewStart + visible || seconds < viewStart))
+    if (seconds < 0.0)
     {
-        viewStart = seconds;
+        followSuspended = false; // stopped: follow again next time
+        repaint();
+        return;
+    }
+
+    // Follow playback by scrolling continuously: once the playhead reaches the middle it stays
+    // there and the clips slide past. Scrolled away by hand: leave the view alone until the
+    // playhead comes back into the left half of it.
+    const auto visible = secondsPerPixel * lanesArea.getWidth();
+    if (followSuspended && seconds >= viewStart && seconds <= viewStart + visible * 0.5)
+        followSuspended = false;
+
+    if (! followSuspended && dragMode == DragMode::none && ! scrollAnimating && ! zoomAnimating)
+    {
+        const auto before = viewStart;
+        if (seconds < viewStart || seconds > viewStart + visible)
+            viewStart = seconds - visible * 0.5;         // off screen (a jump): centre it
+        else if (seconds > viewStart + visible * 0.5)
+        {
+            const auto wanted = seconds - visible * 0.5;
+            // A big catch-up (after zooming, say) glides over a few frames; normal playback is exact.
+            viewStart = wanted - viewStart > 40.0 * secondsPerPixel ? viewStart + (wanted - viewStart) * 0.25 : wanted;
+        }
         clampView();
-        updateScrollBars();
+        if (std::abs (viewStart - before) > 1.0e-9)
+        {
+            fit = false;
+            updateScrollBars();
+        }
     }
     repaint();
 }
@@ -681,11 +712,101 @@ bool MultitrackView::hasSelectedClip() const noexcept
 
 void MultitrackView::selectClip (ClipRef ref)
 {
-    selected = ref;
-    if (ref.track >= 0)
-        selectedTrack = ref.track;
+    selectClips (ref.track >= 0 ? std::vector<ClipRef> { ref } : std::vector<ClipRef> {});
+}
+
+void MultitrackView::selectClips (const std::vector<ClipRef>& refs)
+{
+    selectedIds.clear();
+    selected = {};
+    for (const auto& r : refs)
+    {
+        if (! juce::isPositiveAndBelow (r.track, (int) session.tracks.size())
+            || ! juce::isPositiveAndBelow (r.clip, (int) session.tracks[(size_t) r.track].clips.size()))
+            continue;
+        const auto id = session.tracks[(size_t) r.track].clips[(size_t) r.clip].id;
+        if (std::find (selectedIds.begin(), selectedIds.end(), id) == selectedIds.end())
+            selectedIds.push_back (id);
+        selected = r;
+    }
+    if (selected.track >= 0)
+        selectedTrack = selected.track;
     for (auto& h : headers)
         h->repaint();
+    repaint();
+    if (onSelectionChanged)
+        onSelectionChanged();
+}
+
+void MultitrackView::selectAllClips()
+{
+    std::vector<ClipRef> refs;
+    for (int t = 0; t < (int) session.tracks.size(); ++t)
+        for (int c = 0; c < (int) session.tracks[(size_t) t].clips.size(); ++c)
+            if (! (ClipRef { t, c } == selected))
+                refs.push_back ({ t, c });
+    if (hasSelectedClip())
+        refs.push_back (selected); // stays the main one
+    selectClips (refs);
+}
+
+std::vector<MultitrackView::ClipRef> MultitrackView::getSelectedClips() const
+{
+    std::vector<ClipRef> refs;
+    if (selectedIds.empty())
+        return refs;
+    for (int t = 0; t < (int) session.tracks.size(); ++t)
+        for (int c = 0; c < (int) session.tracks[(size_t) t].clips.size(); ++c)
+            if (isClipSelected (session.tracks[(size_t) t].clips[(size_t) c]))
+                refs.push_back ({ t, c });
+    return refs;
+}
+
+bool MultitrackView::isClipSelected (const Clip& clip) const
+{
+    return std::find (selectedIds.begin(), selectedIds.end(), clip.id) != selectedIds.end();
+}
+
+MultitrackView::ClipRef MultitrackView::findClipById (std::uint64_t id) const
+{
+    for (int t = 0; t < (int) session.tracks.size(); ++t)
+        for (int c = 0; c < (int) session.tracks[(size_t) t].clips.size(); ++c)
+            if (session.tracks[(size_t) t].clips[(size_t) c].id == id)
+                return { t, c };
+    return {};
+}
+
+void MultitrackView::syncSelection()
+{
+    // Clips are found by id, so the selection survives sorting, moves between tracks and undo.
+    selectedIds.erase (std::remove_if (selectedIds.begin(), selectedIds.end(),
+                                       [this] (std::uint64_t id) { return findClipById (id).track < 0; }),
+                       selectedIds.end());
+    selected = selectedIds.empty() ? ClipRef {} : findClipById (selectedIds.back());
+    if (selectedTrack >= (int) session.tracks.size())
+        selectedTrack = (int) session.tracks.size() - 1;
+}
+
+void MultitrackView::setTimeRange (double start, double end)
+{
+    start = juce::jmax (0.0, start);
+    end = juce::jmax (0.0, end);
+    if (end < start)
+        std::swap (start, end);
+    if (start == rangeStart && end == rangeEnd)
+        return;
+    rangeStart = start;
+    rangeEnd = end;
+    repaint();
+    if (onSelectionChanged)
+        onSelectionChanged();
+}
+
+void MultitrackView::clearTimeRange()
+{
+    if (! hasTimeRange())
+        return;
+    rangeStart = rangeEnd = 0.0;
     repaint();
     if (onSelectionChanged)
         onSelectionChanged();
@@ -711,30 +832,50 @@ MultitrackView::ClipRef MultitrackView::clipAt (juce::Point<int> p) const
 
 double MultitrackView::snap (double start, double length, ClipRef moving) const
 {
+    std::vector<std::uint64_t> ignore;
+    if (juce::isPositiveAndBelow (moving.track, (int) session.tracks.size())
+        && juce::isPositiveAndBelow (moving.clip, (int) session.tracks[(size_t) moving.track].clips.size()))
+        ignore.push_back (session.tracks[(size_t) moving.track].clips[(size_t) moving.clip].id);
+    double at = -1.0;
+    return snapIgnoring (start, length, ignore, at);
+}
+
+double MultitrackView::snapIgnoring (double start, double length, const std::vector<std::uint64_t>& ignore, double& snappedAt) const
+{
     std::vector<double> targets { 0.0, cursor };
-    for (int t = 0; t < (int) session.tracks.size(); ++t)
-        for (int c = 0; c < (int) session.tracks[(size_t) t].clips.size(); ++c)
+    if (hasTimeRange())
+    {
+        targets.push_back (rangeStart);
+        targets.push_back (rangeEnd);
+    }
+    if (session.sampleRate > 0.0)
+        for (const auto& m : session.markers.items)
+            targets.push_back ((double) m.position / session.sampleRate);
+    for (const auto& track : session.tracks)
+        for (const auto& clip : track.clips)
         {
-            if (ClipRef { t, c } == moving)
+            if (std::find (ignore.begin(), ignore.end(), clip.id) != ignore.end())
                 continue;
-            const auto& clip = session.tracks[(size_t) t].clips[(size_t) c];
             targets.push_back (clip.start);
             targets.push_back (clip.end());
         }
 
     const auto tolerance = snapPixels * secondsPerPixel;
     double best = start, bestDistance = tolerance;
+    snappedAt = -1.0;
     for (auto target : targets)
     {
         if (std::abs (start - target) < bestDistance)
         {
             bestDistance = std::abs (start - target);
             best = target;
+            snappedAt = target;
         }
-        if (std::abs (start + length - target) < bestDistance)
+        if (length > 0.0 && std::abs (start + length - target) < bestDistance)
         {
             bestDistance = std::abs (start + length - target);
             best = target - length;
+            snappedAt = target;
         }
     }
     return juce::jmax (0.0, best);
@@ -880,9 +1021,10 @@ void MultitrackView::mouseDown (const juce::MouseEvent& e)
 
     if (rulerArea.contains (e.getPosition()))
     {
-        // Click or drag along the ruler to place the cursor.
-        dragMode = DragMode::scrub;
-        setCursor (secondsForX ((float) e.x));
+        // Click the ruler to place the cursor; drag along it to select a time range.
+        dragMode = DragMode::range;
+        rangeAnchor = juce::jmax (0.0, secondsForX ((float) e.x));
+        setCursor (rangeAnchor);
         if (onCursorSet)
             onCursorSet (cursor);
         return;
@@ -911,7 +1053,22 @@ void MultitrackView::mouseDown (const juce::MouseEvent& e)
     {
         const auto hit = clipAt (e.getPosition());
         if (hit.track >= 0)
-            selectClip (hit);
+        {
+            // Right-clicking one of several selected clips keeps them all (the menu works on all).
+            const auto& clip = session.tracks[(size_t) hit.track].clips[(size_t) hit.clip];
+            if (isClipSelected (clip) && selectedIds.size() > 1)
+            {
+                selectedIds.erase (std::find (selectedIds.begin(), selectedIds.end(), clip.id));
+                selectedIds.push_back (clip.id);
+                selected = hit;
+                selectedTrack = hit.track;
+                repaint();
+                if (onSelectionChanged)
+                    onSelectionChanged();
+            }
+            else
+                selectClip (hit);
+        }
         else
         {
             const int t = trackAtY (e.y);
@@ -925,9 +1082,39 @@ void MultitrackView::mouseDown (const juce::MouseEvent& e)
     }
 
     const auto hit = hitTest (e.getPosition());
+    pressed = hit.ref;
+    pressMods = e.mods;
+    pressedWasSelected = false;
+    snapLine = -1.0;
     if (hit.ref.track >= 0)
     {
-        selectClip (hit.ref);
+        const auto id = session.tracks[(size_t) hit.ref.track].clips[(size_t) hit.ref.clip].id;
+        pressedWasSelected = std::find (selectedIds.begin(), selectedIds.end(), id) != selectedIds.end();
+        const bool adding = e.mods.isCommandDown() || e.mods.isShiftDown();
+
+        if (hit.mode == DragMode::envelopePoint || ! (adding || pressedWasSelected))
+        {
+            // A plain click on a clip that isn't selected: just that one (and no time range).
+            selectClip (hit.ref);
+            if (! adding)
+                clearTimeRange();
+        }
+        else
+        {
+            // Ctrl/Shift+click adds it; a click on one of several selected clips keeps them all
+            // so they can be dragged together (a click without dragging picks just that one, on
+            // mouse up). Either way it becomes the main clip.
+            if (pressedWasSelected)
+                selectedIds.erase (std::find (selectedIds.begin(), selectedIds.end(), id));
+            selectedIds.push_back (id);
+            selected = hit.ref;
+            selectedTrack = hit.ref.track;
+            for (auto& h : headers)
+                h->repaint();
+            repaint();
+            if (onSelectionChanged)
+                onSelectionChanged();
+        }
 
         if (hit.mode == DragMode::envelopePoint)
         {
@@ -966,13 +1153,18 @@ void MultitrackView::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
-    // Empty lane: deselect, choose the track, and move the cursor.
+    // Empty lane: choose the track and move the cursor; dragging draws a box that selects the
+    // clips it touches (with Ctrl or Shift, added to those already selected).
     const int t = trackAtY (e.y);
     selectedTrack = t < (int) session.tracks.size() ? t : selectedTrack;
-    selectClip ({});
-    setCursor (secondsForX ((float) e.x));
-    if (onCursorSet)
-        onCursorSet (cursor);
+    const bool adding = e.mods.isCommandDown() || e.mods.isShiftDown();
+    marqueeBase = adding ? selectedIds : std::vector<std::uint64_t> {};
+    if (! adding)
+        selectClip ({});
+    dragMode = DragMode::marquee;
+    marqueeT0 = secondsForX ((float) e.x);
+    marqueeY0 = e.y - lanesArea.getY() + scrollY;
+    marquee = {};
 }
 
 void MultitrackView::mouseDrag (const juce::MouseEvent& e)
@@ -993,6 +1185,8 @@ void MultitrackView::mouseDrag (const juce::MouseEvent& e)
         viewStart = panStartView - e.getDistanceFromDragStartX() * secondsPerPixel;
         scrollY = panStartScroll - e.getDistanceFromDragStartY();
         fit = false;
+        stopAnimation();
+        userScrolled();
         clampView();
         layoutHeaders();
         updateScrollBars();
@@ -1000,23 +1194,94 @@ void MultitrackView::mouseDrag (const juce::MouseEvent& e)
         return;
     }
 
-    if (dragMode == DragMode::scrub)
+    if (dragMode == DragMode::none)
+        return;
+
+    // Remembered so the timer can keep scrolling (and dragging) while the mouse rests at an edge.
+    if (dragMode != DragMode::envelopePoint)
     {
-        setCursor (juce::jmax (0.0, secondsForX ((float) juce::jlimit (lanesArea.getX(), lanesArea.getRight(), e.x))));
-        setDragInfo (formatTimeShort (cursor, 3), e.getPosition());
+        lastDrag.reset();
+        lastDrag.emplace (e);
+        if (! isTimerRunning())
+            startTimerHz (60);
+    }
+
+    if (dragMode == DragMode::range)
+    {
+        if (! dragStarted && std::abs (e.getDistanceFromDragStartX()) < 3)
+            return;
+        dragStarted = true;
+        auto t = juce::jmax (0.0, secondsForX ((float) juce::jlimit (lanesArea.getX(), lanesArea.getRight(), e.x)));
+        snapLine = -1.0;
+        if (! e.mods.isAltDown())
+            t = snapIgnoring (t, 0.0, {}, snapLine);
+        setTimeRange (rangeAnchor, t);
+        const auto time = [] (double s) { return formatTimeShort (s, 3); };
+        setDragInfo ("Start " + time (rangeStart) + "   End " + time (rangeEnd) + "\nLength " + time (rangeEnd - rangeStart),
+                     e.getPosition());
         return;
     }
 
-    if (dragMode == DragMode::none || ! hasSelectedClip())
+    if (dragMode == DragMode::marquee)
+    {
+        if (! dragStarted && e.getDistanceFromDragStart() < dragThreshold)
+            return;
+        dragStarted = true;
+        dragMarquee (e);
+        return;
+    }
+
+    if (! hasSelectedClip())
         return;
 
     if (! dragStarted)
     {
-        if (e.getDistanceFromDragStart() < 3)
+        if (e.getDistanceFromDragStart() < dragThreshold)
             return;
         dragStarted = true;
-        beginEdit (dragMode == DragMode::move          ? "Move Clip"
-                 : dragMode == DragMode::trimStart     ? "Trim Clip Start"
+        if (dragMode == DragMode::move)
+        {
+            // Everything selected and not locked moves together; Ctrl+drag moves copies instead.
+            groupCopy = e.mods.isCommandDown();
+            group.clear();
+            for (const auto& r : getSelectedClips())
+            {
+                const auto& c = session.tracks[(size_t) r.track].clips[(size_t) r.clip];
+                if (! c.locked)
+                    group.push_back ({ r.track, c });
+            }
+            const auto mainId = session.tracks[(size_t) selected.track].clips[(size_t) selected.clip].id;
+            beginEdit (juce::String (groupCopy ? "Copy " : "Move ") + (group.size() > 1 ? "Clips" : "Clip"));
+
+            groupIds.clear();
+            std::uint64_t newMain = mainId;
+            for (auto& g : group)
+            {
+                if (groupCopy)
+                {
+                    const auto oldId = g.clip.id;
+                    g.clip.renewId();
+                    if (oldId == mainId)
+                        newMain = g.clip.id;
+                    session.tracks[(size_t) g.track].clips.push_back (g.clip);
+                }
+                groupIds.push_back (g.clip.id);
+            }
+            if (groupCopy)
+            {
+                // The copies are what's selected now (the main one last).
+                selectedIds = groupIds;
+                selectedIds.erase (std::remove (selectedIds.begin(), selectedIds.end(), newMain), selectedIds.end());
+                selectedIds.push_back (newMain);
+                selected = findClipById (newMain);
+            }
+            groupStart0 = dragOriginal.start;
+            groupTrack0 = selected.track;
+            groupTrackDelta = 0;
+            dragGroup (e);
+            return;
+        }
+        beginEdit (dragMode == DragMode::trimStart     ? "Trim Clip Start"
                  : dragMode == DragMode::trimEnd       ? "Trim Clip End"
                  : dragMode == DragMode::fadeIn        ? "Fade In"
                  : dragMode == DragMode::envelopePoint ? "Move Volume Point"
@@ -1041,32 +1306,8 @@ void MultitrackView::mouseDrag (const juce::MouseEvent& e)
     switch (dragMode)
     {
         case DragMode::move:
-        {
-            auto start = juce::jmax (0.0, t);
-            if (! free)
-                start = snap (start, clip->length(), selected);
-            clip->start = start;
-
-            // Onto another track?
-            const int target = juce::jlimit (0, (int) session.tracks.size() - 1, trackAtY (e.y));
-            if (target != selected.track)
-            {
-                auto moved = *clip;
-                fromTrack.clips.erase (fromTrack.clips.begin() + selected.clip);
-                updateAutoCrossfades (fromTrack);
-                auto& toTrack = session.tracks[(size_t) target].clips;
-                toTrack.push_back (std::move (moved));
-                selected = { target, (int) toTrack.size() - 1 };
-                selectedTrack = target;
-                for (auto& h : headers)
-                    h->repaint();
-            }
-            auto& track = session.tracks[(size_t) selected.track];
-            updateAutoCrossfades (track);
-            const auto& c = track.clips[(size_t) selected.clip];
-            setDragInfo ("Start " + time (c.start) + "   End " + time (c.end()), info);
-            break;
-        }
+            dragGroup (e);
+            return;
 
         case DragMode::trimStart:
         case DragMode::trimEnd:
@@ -1136,31 +1377,313 @@ void MultitrackView::mouseUp (const juce::MouseEvent&)
         return;
     }
 
-    if (dragMode == DragMode::scrub && onCursorSet)
-        onCursorSet (cursor);
+    lastDrag.reset();
+    snapLine = -1.0;
 
-    if (dragStarted && dragMode != DragMode::envelopePoint)
+    if (dragMode == DragMode::range)
+    {
+        if (dragStarted)
+        {
+            setCursor (rangeStart);
+            if (onCursorSet)
+                onCursorSet (cursor);
+        }
+        else
+            clearTimeRange(); // a click on the ruler: just the cursor
+    }
+    else if (dragMode == DragMode::marquee)
+    {
+        if (! dragStarted)
+        {
+            // A click on empty space: the cursor goes there (a box drag leaves it alone).
+            setCursor (marqueeT0);
+            if (onCursorSet)
+                onCursorSet (cursor);
+            if (! (pressMods.isCommandDown() || pressMods.isShiftDown()))
+                clearTimeRange();
+        }
+        marquee = {};
+    }
+    else if (pressed.track >= 0 && ! dragStarted && dragMode != DragMode::envelopePoint && pressedWasSelected)
+    {
+        // A click (no drag) on a clip that was already selected.
+        if (pressMods.isCommandDown())
+        {
+            // Ctrl+click: take it out of the selection.
+            const auto pressedId = session.tracks[(size_t) pressed.track].clips[(size_t) pressed.clip].id;
+            selectedIds.erase (std::remove (selectedIds.begin(), selectedIds.end(), pressedId), selectedIds.end());
+            syncSelection();
+            repaint();
+            if (onSelectionChanged)
+                onSelectionChanged();
+        }
+        else if (! pressMods.isShiftDown())
+        {
+            selectClip (pressed); // just this one
+            clearTimeRange();
+        }
+    }
+
+    if (dragStarted && dragMode != DragMode::envelopePoint && dragMode != DragMode::range && dragMode != DragMode::marquee)
     {
         // Keep each track's clips in time order (drawing order and hit-testing rely on it).
-        if (hasSelectedClip())
+        for (auto& track : session.tracks)
         {
-            auto& track = session.tracks[(size_t) selected.track];
-            const auto moved = track.clips[(size_t) selected.clip];
             sortClips (track);
             updateAutoCrossfades (track);
-            selected.clip = juce::jmax (0, findClip (track, moved));
         }
+        syncSelection();
         if (fit)
             secondsPerPixel = fitSecondsPerPixel();
         clampView();
         updateScrollBars();
         edited();
-        repaint();
     }
+    group.clear();
+    groupIds.clear();
+    pressed = {};
     dragMode = DragMode::none;
     dragStarted = false;
     dragInfo.clear();
+    for (auto& h : headers)
+        h->repaint();
     repaint();
+}
+
+void MultitrackView::dragGroup (const juce::MouseEvent& e)
+{
+    if (group.empty())
+        return;
+
+    double minStart = group.front().clip.start;
+    int minTrack = group.front().track, maxTrack = minTrack;
+    for (const auto& g : group)
+    {
+        minStart = juce::jmin (minStart, g.clip.start);
+        minTrack = juce::jmin (minTrack, g.track);
+        maxTrack = juce::jmax (maxTrack, g.track);
+    }
+
+    // In time: where the grabbed clip would start, never pushing any clip before zero.
+    auto delta = juce::jmax (-minStart, secondsForX ((float) e.x) - grabOffset - groupStart0);
+
+    // Snap whichever moving edge is nearest another edge (Alt: no snapping).
+    snapLine = -1.0;
+    if (! e.mods.isAltDown())
+    {
+        auto ignore = groupIds;
+        std::sort (ignore.begin(), ignore.end());
+        std::vector<double> targets { 0.0, cursor };
+        if (hasTimeRange())
+        {
+            targets.push_back (rangeStart);
+            targets.push_back (rangeEnd);
+        }
+        if (session.sampleRate > 0.0)
+            for (const auto& m : session.markers.items)
+                targets.push_back ((double) m.position / session.sampleRate);
+        for (const auto& track : session.tracks)
+            for (const auto& clip : track.clips)
+                if (! std::binary_search (ignore.begin(), ignore.end(), clip.id))
+                {
+                    targets.push_back (clip.start);
+                    targets.push_back (clip.end());
+                }
+
+        double bestShift = 0.0, bestDistance = snapPixels * secondsPerPixel;
+        for (const auto& g : group)
+            for (const auto edge : { g.clip.start + delta, g.clip.end() + delta })
+                for (const auto target : targets)
+                    if (std::abs (target - edge) < bestDistance)
+                    {
+                        bestDistance = std::abs (target - edge);
+                        bestShift = target - edge;
+                        snapLine = target;
+                    }
+        delta = juce::jmax (-minStart, delta + bestShift);
+    }
+
+    // Between tracks: only once the mouse is well into another lane (a quarter of a lane past
+    // the edge), so a clip doesn't flick between tracks while being slid along in time.
+    // Shift: time only, every clip stays on its track.
+    if (e.mods.isShiftDown())
+        groupTrackDelta = 0;
+    else
+    {
+        const int rel = e.y - lanesArea.getY() + scrollY;
+        const int top = (groupTrack0 + groupTrackDelta) * trackHeight;
+        const int slack = trackHeight / 4;
+        if (rel < top - slack || rel >= top + trackHeight + slack)
+            groupTrackDelta = (int) std::floor ((double) rel / trackHeight) - groupTrack0;
+    }
+    groupTrackDelta = juce::jlimit (-minTrack, juce::jmax (-minTrack, (int) session.tracks.size() - 1 - maxTrack), groupTrackDelta);
+
+    // Rebuild the moved clips from how they were when the drag began.
+    auto ids = groupIds;
+    std::sort (ids.begin(), ids.end());
+    for (auto& track : session.tracks)
+        track.clips.erase (std::remove_if (track.clips.begin(), track.clips.end(),
+                                           [&ids] (const Clip& c) { return std::binary_search (ids.begin(), ids.end(), c.id); }),
+                           track.clips.end());
+    for (const auto& g : group)
+    {
+        auto c = g.clip;
+        c.start = juce::jmax (0.0, c.start + delta);
+        session.tracks[(size_t) (g.track + groupTrackDelta)].clips.push_back (std::move (c)); // last: drawn on top
+    }
+    for (auto& track : session.tracks)
+        updateAutoCrossfades (track);
+
+    const int oldTrack = selected.track;
+    syncSelection();
+    if (selected.track >= 0)
+        selectedTrack = selected.track;
+    if (selected.track != oldTrack)
+        for (auto& h : headers)
+            h->repaint();
+
+    if (hasSelectedClip())
+    {
+        const auto& c = session.tracks[(size_t) selected.track].clips[(size_t) selected.clip];
+        const auto time = [] (double s) { return formatTimeShort (s, 3); };
+        juce::String info = "Start " + time (c.start) + "   End " + time (c.end());
+        if (group.size() > 1 || groupCopy)
+            info << "\n" << (groupCopy ? "Copying " : "Moving ") << (int) group.size() << (group.size() > 1 ? " clips" : " clip");
+        setDragInfo (info, e.getPosition());
+    }
+    edited();
+    updateScrollBars();
+    repaint();
+}
+
+void MultitrackView::dragMarquee (const juce::MouseEvent& e)
+{
+    const auto t1 = secondsForX ((float) e.x);
+    const int y1 = e.y - lanesArea.getY() + scrollY;
+    const auto lo = juce::jmin (marqueeT0, t1), hi = juce::jmax (marqueeT0, t1);
+    const int top = juce::jmin (marqueeY0, y1), bottom = juce::jmax (marqueeY0, y1);
+
+    marquee = juce::Rectangle<int>::leftTopRightBottom (juce::roundToInt (xForSeconds (lo)), top + lanesArea.getY() - scrollY,
+                                                        juce::roundToInt (xForSeconds (hi)), bottom + lanesArea.getY() - scrollY);
+
+    auto ids = marqueeBase;
+    for (int t = 0; t < (int) session.tracks.size(); ++t)
+    {
+        // The clip boxes, not the whole lanes.
+        if (bottom < t * trackHeight + 5 || top > (t + 1) * trackHeight - 6)
+            continue;
+        for (const auto& clip : session.tracks[(size_t) t].clips)
+            if (clip.end() > lo && clip.start < hi && std::find (ids.begin(), ids.end(), clip.id) == ids.end())
+                ids.push_back (clip.id);
+    }
+    if (ids != selectedIds)
+    {
+        selectedIds = std::move (ids);
+        syncSelection();
+        if (selected.track >= 0)
+            selectedTrack = selected.track;
+        for (auto& h : headers)
+            h->repaint();
+        if (onSelectionChanged)
+            onSelectionChanged();
+    }
+    repaint();
+}
+
+void MultitrackView::autoScrollForDrag()
+{
+    if (! lastDrag || dragMode == DragMode::none || dragMode == DragMode::pan || dragMode == DragMode::envelopePoint)
+        return;
+
+    // Past (or near) an edge: scroll that way, faster the further out the mouse is.
+    const auto& e = *lastDrag;
+    constexpr int edge = 24;
+    int dx = 0, dy = 0;
+    if (e.x < lanesArea.getX() + edge)
+        dx = e.x - (lanesArea.getX() + edge);
+    else if (e.x > lanesArea.getRight() - edge)
+        dx = e.x - (lanesArea.getRight() - edge);
+    if (dragMode == DragMode::move || dragMode == DragMode::marquee)
+    {
+        if (e.y < lanesArea.getY() + edge && e.y >= lanesArea.getY() - 200)
+            dy = e.y - (lanesArea.getY() + edge);
+        else if (e.y > lanesArea.getBottom() - edge)
+            dy = e.y - (lanesArea.getBottom() - edge);
+    }
+    if ((dx == 0 && dy == 0) || ! dragStarted)
+        return;
+
+    const auto beforeView = viewStart;
+    const auto beforeY = scrollY;
+    viewStart += (double) juce::jlimit (-80, 80, dx) * 0.5 * secondsPerPixel;
+    scrollY += juce::jlimit (-60, 60, dy) / 3;
+    fit = false;
+    clampView();
+    if (viewStart == beforeView && scrollY == beforeY)
+        return;
+    layoutHeaders();
+    updateScrollBars();
+    const auto event = *lastDrag; // mouseDrag replaces lastDrag
+    mouseDrag (event);
+    repaint();
+}
+
+void MultitrackView::timerCallback()
+{
+    const bool dragging = lastDrag.has_value() && dragMode != DragMode::none;
+    if (dragging)
+        autoScrollForDrag();
+
+    bool moved = false;
+    if (zoomAnimating)
+    {
+        const auto ratio = std::log (targetSecondsPerPixel / secondsPerPixel);
+        if (std::abs (ratio) < 0.01)
+        {
+            secondsPerPixel = targetSecondsPerPixel;
+            zoomAnimating = false;
+        }
+        else
+            secondsPerPixel *= std::exp (ratio * 0.35);
+        viewStart = zoomAnchorSeconds - (double) (zoomAnchorX - (float) lanesArea.getX()) * secondsPerPixel;
+        moved = true;
+    }
+    if (scrollAnimating)
+    {
+        const auto visible = secondsPerPixel * lanesArea.getWidth();
+        const auto total = juce::jmax (session.lengthSeconds() * 1.05, visible, 30.0);
+        targetViewStart = juce::jlimit (0.0, juce::jmax (0.0, total - visible), targetViewStart);
+        const auto diff = targetViewStart - viewStart;
+        if (std::abs (diff) < 0.5 * secondsPerPixel)
+        {
+            viewStart = targetViewStart;
+            scrollAnimating = false;
+        }
+        else
+            viewStart += diff * 0.3;
+        moved = true;
+    }
+    if (moved)
+    {
+        clampView();
+        updateScrollBars();
+        repaint();
+    }
+    if (! dragging && ! zoomAnimating && ! scrollAnimating)
+        stopTimer();
+}
+
+void MultitrackView::stopAnimation()
+{
+    scrollAnimating = zoomAnimating = false;
+    if (! lastDrag)
+        stopTimer();
+}
+
+void MultitrackView::userScrolled()
+{
+    if (playhead >= 0.0)
+        followSuspended = true;
 }
 
 void MultitrackView::mouseMove (const juce::MouseEvent& e)
@@ -1240,44 +1763,74 @@ void MultitrackView::mouseDoubleClick (const juce::MouseEvent& e)
 
 void MultitrackView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
-    // Over the lanes the wheel zooms around the mouse. Shift+wheel (or a sideways swipe) scrolls
-    // in time; over the track headers, or with Ctrl, the wheel scrolls the tracks up and down.
+    // The wheel scrolls in time and Ctrl+wheel zooms around the mouse, both gliding smoothly.
+    // Shift+wheel, or the wheel over the track headers, scrolls the tracks up and down;
+    // Alt+wheel makes the tracks taller or shorter. A sideways swipe scrolls in time.
     const bool horizontalGesture = std::abs (wheel.deltaX) > std::abs (wheel.deltaY);
     const bool overHeaders = e.x < lanesArea.getX();
 
     if (e.mods.isAltDown() && ! horizontalGesture)
     {
-        // Alt+wheel: taller or shorter tracks.
         if (wheel.deltaY != 0.0f)
             setTrackHeight (trackHeight + (wheel.deltaY > 0.0f ? 12 : -12));
         return;
     }
 
-    if (e.mods.isShiftDown() || horizontalGesture)
-    {
-        const auto delta = horizontalGesture ? wheel.deltaX : wheel.deltaY;
-        viewStart -= (double) delta * secondsPerPixel * lanesArea.getWidth() * 0.5;
-        fit = false;
-    }
-    else if (overHeaders || e.mods.isCommandDown())
+    if (! horizontalGesture && (overHeaders || e.mods.isShiftDown()))
     {
         scrollY -= juce::roundToInt (wheel.deltaY * 240.0f);
         clampView();
         layoutHeaders();
+        updateScrollBars();
+        repaint();
+        return;
     }
-    else
+
+    if (e.mods.isCommandDown() && ! horizontalGesture)
     {
         if (wheel.deltaY == 0.0f)
             return;
+        if (scrollAnimating)
+        {
+            scrollAnimating = false;
+            viewStart = targetViewStart;
+            clampView();
+        }
+        if (! zoomAnimating)
+            targetSecondsPerPixel = secondsPerPixel;
         const auto x = juce::jlimit ((float) lanesArea.getX(), (float) lanesArea.getRight(), (float) e.x);
-        const auto anchor = secondsForX (x);
-        secondsPerPixel *= zoomFactorForWheel (wheel.deltaY);
-        viewStart = anchor - (double) (x - (float) lanesArea.getX()) * secondsPerPixel;
+        zoomAnchorX = x;
+        zoomAnchorSeconds = secondsForX (x);
+        const auto widest = juce::jmin (10.0, juce::jmax (fitSecondsPerPixel(), secondsPerPixel));
+        targetSecondsPerPixel = juce::jlimit (0.0002, widest, targetSecondsPerPixel * zoomFactorForWheel (wheel.deltaY));
+        zoomAnimating = true;
         fit = false;
+        if (! isTimerRunning())
+            startTimerHz (60);
+        return;
     }
-    clampView();
-    updateScrollBars();
-    repaint();
+
+    const auto delta = horizontalGesture ? wheel.deltaX : wheel.deltaY;
+    if (delta == 0.0f)
+        return;
+    if (zoomAnimating)
+    {
+        zoomAnimating = false;
+        secondsPerPixel = targetSecondsPerPixel;
+        viewStart = zoomAnchorSeconds - (double) (zoomAnchorX - (float) lanesArea.getX()) * secondsPerPixel;
+        clampView();
+    }
+    if (! scrollAnimating)
+        targetViewStart = viewStart;
+    const auto visible = secondsPerPixel * lanesArea.getWidth();
+    const auto total = juce::jmax (session.lengthSeconds() * 1.05, visible, 30.0);
+    targetViewStart = juce::jlimit (0.0, juce::jmax (0.0, total - visible),
+                                    targetViewStart - (double) delta * visible * 0.6);
+    scrollAnimating = true;
+    fit = false;
+    userScrolled();
+    if (! isTimerRunning())
+        startTimerHz (60);
 }
 
 // --- Drag and drop -------------------------------------------------------------------
@@ -1384,7 +1937,7 @@ void MultitrackView::paint (juce::Graphics& g)
 
             const auto& track = session.tracks[(size_t) t];
             for (int c = 0; c < (int) track.clips.size(); ++c)
-                paintClip (g, t, track, track.clips[(size_t) c], lane, ClipRef { t, c } == selected);
+                paintClip (g, t, track, track.clips[(size_t) c], lane, isClipSelected (track.clips[(size_t) c]));
         }
 
         // Drop indicator
@@ -1434,8 +1987,36 @@ void MultitrackView::paint (juce::Graphics& g)
             }
         }
 
-        // Cursor and playhead
         const float top = (float) lanesArea.getY(), bottom = (float) lanesArea.getBottom();
+
+        // The time range: a light band through every track.
+        if (hasTimeRange())
+        {
+            const auto x1 = xForSeconds (rangeStart), x2 = xForSeconds (rangeEnd);
+            g.setColour (theme::text.withAlpha (0.13f));
+            g.fillRect (x1, top, juce::jmax (1.0f, x2 - x1), bottom - top);
+            g.setColour (theme::text.withAlpha (0.55f));
+            g.fillRect (x1, top, 1.0f, bottom - top);
+            g.fillRect (x2 - 1.0f, top, 1.0f, bottom - top);
+        }
+
+        // The box being dragged to select clips.
+        if (! marquee.isEmpty())
+        {
+            g.setColour (theme::accent.withAlpha (0.16f));
+            g.fillRect (marquee);
+            g.setColour (theme::accent.brighter (0.3f));
+            g.drawRect (marquee, 1);
+        }
+
+        // The edge a dragged clip (or range end) caught.
+        if (snapLine >= 0.0 && dragStarted)
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.85f));
+            g.fillRect (std::floor (xForSeconds (snapLine)), top, 1.0f, bottom - top);
+        }
+
+        // Cursor and playhead
         if (session.sampleRate > 0.0)
             for (int i = 0; i < session.markers.size(); ++i)
             {
@@ -1822,6 +2403,14 @@ void MultitrackView::paintRuler (juce::Graphics& g)
 
     const juce::Graphics::ScopedSaveState state (g);
     g.reduceClipRegion (area);
+
+    if (hasTimeRange())
+    {
+        const auto x1 = xForSeconds (rangeStart), x2 = xForSeconds (rangeEnd);
+        g.setColour (theme::accent.withAlpha (0.45f));
+        g.fillRect (x1, (float) area.getY() + 1.0f, juce::jmax (1.0f, x2 - x1), (float) area.getHeight() - 1.0f);
+    }
+
     g.setFont (theme::uiFont (theme::minFontSize));
 
     const auto endSeconds = viewStart + secondsPerPixel * lanesArea.getWidth();
